@@ -20,6 +20,7 @@ import MenuRoundedIcon from '@mui/icons-material/MenuRounded'
 import DashboardRoundedIcon from '@mui/icons-material/DashboardRounded'
 import ReceiptLongRoundedIcon from '@mui/icons-material/ReceiptLongRounded'
 import AccountBalanceRoundedIcon from '@mui/icons-material/AccountBalanceRounded'
+import RouteRoundedIcon from '@mui/icons-material/RouteRounded'
 import ShowChartRoundedIcon from '@mui/icons-material/ShowChartRounded'
 import UploadFileRoundedIcon from '@mui/icons-material/UploadFileRounded'
 import AutoAwesomeRoundedIcon from '@mui/icons-material/AutoAwesomeRounded'
@@ -38,6 +39,7 @@ const nav=[
   {to:'/',label:'Overview',icon:<DashboardRoundedIcon/>},
   {to:'/transactions',label:'Transactions',icon:<ReceiptLongRoundedIcon/>},
   {to:'/debts',label:'Debts',icon:<AccountBalanceRoundedIcon/>},
+  {to:'/roadmap',label:'Roadmap',icon:<RouteRoundedIcon/>},
   {to:'/investments',label:'Investments',icon:<ShowChartRoundedIcon/>},
   {to:'/import',label:'Import & Review',icon:<UploadFileRoundedIcon/>},
   {to:'/ai',label:'AI Insights',icon:<AutoAwesomeRoundedIcon/>},
@@ -62,6 +64,7 @@ function Shell(){
   const location=useLocation()
   const navigate=useNavigate()
   const isOverview=location.pathname==='/'
+  const isRoadmap=location.pathname==='/roadmap'
 
 
   const profileName=auth?.name||'User'
@@ -212,7 +215,7 @@ function Shell(){
           </Stack>
         </Stack>}
 
-        <Stack
+        {!isRoadmap&&<Stack
           direction={{xs:'column',md:'row'}}
           spacing={1}
           alignItems={{md:'center'}}
@@ -258,7 +261,7 @@ function Shell(){
           >
             {period.rangeLabel}
           </Typography>}
-        </Stack>
+        </Stack>}
       </Box>
 
       <Box component="main" sx={{

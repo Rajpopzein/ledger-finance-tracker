@@ -144,3 +144,54 @@ export type OverviewData={
 
 export type LedgerClarification={transaction_id:number;amount:number;date:string}
 export type LedgerClarificationChoice='transfer'|'expense'|'unsure'
+
+export type RoadmapStrategy='avalanche'|'snowball'
+export type RoadmapStep={
+  month:string
+  minimums:number
+} & ({
+  shortfall:number
+} | {
+  extra_debt:number
+  savings:number
+  remaining_debt:number
+  targets:{lender:string;amount:number;cleared:boolean}[]
+  goals:{id:number;title:string;amount:number}[]
+})
+export type RoadmapData={
+  monthly_income:number
+  monthly_spending:number
+  monthly_capacity:number
+  baseline:{month:string;income:number;spent:number}[]
+  debt_count:number
+  goals:RoadmapGoal[]
+  tracked_months:RoadmapMonth[]
+  debts:{id:number;lender:string;outstanding:number}[]
+  issues:string[]
+  steps:RoadmapStep[]
+}
+
+export type RoadmapGoalInput={
+  kind:'savings'|'debt'
+  title:string
+  reason:string
+  target:number
+  due_date:string
+  priority:number
+  debt_id?:number
+}
+export type RoadmapGoal=RoadmapGoalInput&{id:number;actual:number;projected_by_deadline:number}
+export type RoadmapMonth={
+  month:string
+  status:'Upcoming'|'In progress'|'Check-in due'|'Shortfall'|'Complete'
+  debt_target:number
+  savings_target:number
+  debt_paid:number
+  saved:number
+  debt_shortfall:number
+  savings_shortfall:number
+}
+export type RoadmapSavingsOptions={
+  transfers:{id:number;goal_id:number|null;amount:number;date:string;label:string}[]
+  manual:{goal_id:number;amount:number}[]
+}

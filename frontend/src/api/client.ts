@@ -1,4 +1,4 @@
-import type {LedgerClarification,LedgerClarificationChoice,OverviewData} from '../types'
+import type {LedgerClarification,LedgerClarificationChoice,OverviewData,RoadmapData,RoadmapStrategy,RoadmapGoalInput,RoadmapSavingsOptions} from '../types'
 import {invalidateViewCache} from '../viewCache'
 const IS_NATIVE_APP=
   Boolean(import.meta.env.TAURI_ENV_PLATFORM)||
@@ -82,6 +82,23 @@ export const api={
    try{return await req<any>('/auth/logout',{method:'POST'})}
    finally{localStorage.removeItem(SESSION_KEY)}
  },
+ roadmap:(strategy:RoadmapStrategy,savingsPercent:number)=>
+   req<RoadmapData>(`/roadmap?strategy=${strategy}&savings_percent=${savingsPercent}`),
+ saveRoadmap:(strategy:RoadmapStrategy,savingsPercent:number)=>
+   req<{saved:boolean}>(`/roadmap/save?strategy=${strategy}&savings_percent=${savingsPercent}`,{method:'POST'}),
+ addRoadmapGoal:(goal:RoadmapGoalInput)=>req<{saved:boolean}>('/roadmap/goals',{
+   method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(goal),
+ }),
+ roadmapSavings:(month:string)=>req<RoadmapSavingsOptions>(`/roadmap/months/${month}/savings`),
+ recordRoadmapSaving:(month:string,goalId:number,amount:number)=>req<{saved:boolean}>(`/roadmap/months/${month}/savings`,{
+   method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({goal_id:goalId,amount}),
+ }),
+ linkRoadmapSaving:(month:string,goalId:number|null,transactionId:number)=>req<{saved:boolean}>(`/roadmap/months/${month}/savings-transfer`,{
+   method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({goal_id:goalId,transaction_id:transactionId}),
+ }),
+ checkInRoadmap:(month:string)=>req<{saved:boolean}>(`/roadmap/months/${month}/check-in`,{method:'POST'}),
+ explainRoadmap:(strategy:RoadmapStrategy,savingsPercent:number)=>
+   req<{answer:string}>(`/roadmap/explain?strategy=${strategy}&savings_percent=${savingsPercent}`,{method:'POST'}),
  overview:(from:string,to:string,familyScope:string,familyUserId?:number)=>{
    const params=new URLSearchParams({family_scope:familyScope})
    if(from)params.set('from_date',from)

@@ -1,6 +1,6 @@
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
-from sqlalchemy import String, DateTime, Numeric, Boolean, ForeignKey, Text, UniqueConstraint
+from sqlalchemy import String, Date, DateTime, Numeric, Boolean, ForeignKey, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from .db import Base
 
@@ -385,3 +385,39 @@ class InvestmentHolding(Base):
     source_file_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow)
+
+class RoadmapGoal(Base):
+    __tablename__ = "roadmap_goals"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(12))
+    title: Mapped[str] = mapped_column(String(100))
+    reason: Mapped[str] = mapped_column(String(500))
+    target: Mapped[Decimal] = mapped_column(Numeric(14, 2))
+    due_date: Mapped[date] = mapped_column(Date)
+    priority: Mapped[int] = mapped_column()
+    debt_id: Mapped[int | None] = mapped_column(nullable=True)
+    starts_on: Mapped[date] = mapped_column(Date)
+
+
+class RoadmapMonth(Base):
+    __tablename__ = "roadmap_months"
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    month: Mapped[date] = mapped_column(Date, primary_key=True)
+    minimums: Mapped[Decimal] = mapped_column(Numeric(14, 2))
+    extra_debt: Mapped[Decimal] = mapped_column(Numeric(14, 2))
+    savings: Mapped[Decimal] = mapped_column(Numeric(14, 2))
+    checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class RoadmapSaving(Base):
+    __tablename__ = "roadmap_savings"
+    goal_id: Mapped[int] = mapped_column(ForeignKey("roadmap_goals.id", ondelete="CASCADE"), primary_key=True)
+    month: Mapped[date] = mapped_column(Date, primary_key=True)
+    amount: Mapped[Decimal] = mapped_column(Numeric(14, 2))
+
+
+class RoadmapSavingsLink(Base):
+    __tablename__ = "roadmap_savings_links"
+    transaction_id: Mapped[int] = mapped_column(ForeignKey("transactions.id", ondelete="CASCADE"), primary_key=True)
+    goal_id: Mapped[int] = mapped_column(ForeignKey("roadmap_goals.id", ondelete="CASCADE"), index=True)

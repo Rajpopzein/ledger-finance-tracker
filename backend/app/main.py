@@ -1,3 +1,4 @@
+from typing import Literal
 import json
 import hashlib, uuid
 from collections import defaultdict
@@ -5,7 +6,7 @@ from datetime import datetime, timezone, date, time, timedelta
 from decimal import Decimal
 from urllib.parse import urlparse
 
-from fastapi import FastAPI, Depends, File, Form, HTTPException, UploadFile, Request, Response
+from fastapi import FastAPI, Depends, File, Form, HTTPException, UploadFile, Request, Response, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import select, func, or_
@@ -14,12 +15,14 @@ from sqlalchemy.orm import Session
 
 from .config import settings
 from .db import Base, SessionLocal, engine, get_db
-from .models import Account, AvailableBalance, BalanceSnapshot, Category, CreditCardTransactionLink, InternalTransfer, Transaction, TransactionSource, ImportBatch, ImportPreview, ReconciliationItem, AIConversation, AISetting, Owner, User, Debt, DebtPayment, InvestmentHolding
+from .models import Account, AvailableBalance, BalanceSnapshot, Category, CreditCardTransactionLink, InternalTransfer, Transaction, TransactionSource, ImportBatch, ImportPreview, ReconciliationItem, AIConversation, AISetting, Owner, User, Debt, DebtPayment, InvestmentHolding, RoadmapMonth
 from .schemas import AccountCreate, AvailableBalanceUpdate, CashTransactionCreate, ManualTransactionCreate, AISettingsIn, AIQuestion, OwnerLogin, TransactionUpdate
 from .services.dedupe import fingerprint, find_match
 from .services.importer import parse_statement
 from .services.secrets import encrypt
-from .services.ai import ask_model, ensure_finance_scope
+from .services.ai import ask_model, ensure_finance_scope, redact_sensitive_text
+from .services.roadmap import allocate_goals, month_after, monthly_projection
+from .roadmap_tracking import router as roadmap_tracking_router, lock_owner, progress, tracked_months
 from .upi_imports import router as upi_imports_router
 from .bank_imports import router as bank_imports_router
 from .finance_features import router as finance_features_router
@@ -53,6 +56,7 @@ app.include_router(shortcuts_router)
 app.include_router(investments_router)
 app.include_router(accounting_core_router)
 app.include_router(planning_router)
+app.include_router(roadmap_tracking_router)
 app.include_router(bills_router)
 app.add_middleware(
     CORSMiddleware,
@@ -514,6 +518,132 @@ def _overview_totals(items):
             for name,amount in sorted(breakdown["categories"].items(),key=lambda pair:(-pair[1],pair[0]))
         ],
     }
+
+
+def _roadmap_data(db, user_id, strategy, savings_percent):
+    now=datetime.now(INDIA_TZ).date()
+    current=now.replace(day=1)
+    start=month_after(current,-3)
+    _,confirmed,pending=_overview_items(db,[user_id],start,current-timedelta(days=1))
+    months=[]
+    for offset in range(3):
+        month=month_after(start,offset)
+        month_items=[t for t in confirmed if _ledger_date(t.txn_at).startswith(month.isoformat()[:7])]
+        months.append({"month":month.isoformat(),**_overview_totals(month_items)})
+    debts=db.scalars(
+        select(Debt).where(Debt.user_id==user_id,Debt.status!="closed",Debt.outstanding_balance>0).order_by(Debt.id)
+    ).all()
+    missing_terms=[d.lender for d in debts if d.interest_rate is None or d.emi_amount is None or d.status!="active"]
+    income=sum(month["income"] for month in months)/3
+    spending=sum(month["spent"] for month in months)/3
+    capacity=(Decimal(str(income))-Decimal(str(spending))).quantize(Decimal(".01"))
+    issues=[]
+    if not all(month["income"]>0 for month in months):
+        issues.append("Add or import income for each of the last three completed months.")
+    if pending:
+        issues.append(f"Review {len(pending)} unverified transactions in the baseline period.")
+    if missing_terms:
+        issues.append("Check repayment status, APR and monthly payments for: "+", ".join(missing_terms)+".")
+    if capacity<=0 and not issues:
+        issues.append("Recorded spending uses all available monthly income. Reduce spending or increase income before allocating extra payments or savings.")
+    goals,payments,savings=progress(db,user_id,now)
+    steps=[] if issues else monthly_projection(month_after(current,1),capacity,debts,strategy,savings_percent)
+    allocate_goals(goals,steps)
+    return {
+        "goals":goals,
+        "tracked_months":tracked_months(db,user_id,now,payments,savings),
+        "strategy":strategy,
+        "savings_percent":savings_percent,
+        "monthly_income":round(income,2),
+        "monthly_spending":round(spending,2),
+        "monthly_capacity":float(capacity),
+        "baseline":months,
+        "debt_count":len(debts),
+        "debts":[{
+            "id":debt.id,"lender":debt.lender,
+            "outstanding":float(debt.outstanding_balance),
+            "apr":float(debt.interest_rate) if debt.interest_rate is not None else None,
+            "monthly_payment":float(debt.emi_amount) if debt.emi_amount is not None else None,
+        } for debt in debts],
+        "issues":issues,
+        "steps":steps,
+    }
+
+
+@app.get("/api/roadmap")
+def roadmap(
+    request:Request,
+    strategy:Literal["avalanche","snowball"]="avalanche",
+    savings_percent:int=Query(25,ge=0,le=100),
+    db:Session=Depends(get_db),
+):
+    return _roadmap_data(db,current_user_id(request),strategy,savings_percent)
+
+
+@app.post("/api/roadmap/save")
+def save_roadmap(
+    request:Request,
+    strategy:Literal["avalanche","snowball"]="avalanche",
+    savings_percent:int=Query(25,ge=0,le=100),
+    db:Session=Depends(get_db),
+):
+    user_id=current_user_id(request)
+    lock_owner(db,user_id)
+    plan=_roadmap_data(db,user_id,strategy,savings_percent)
+    steps=[step for step in plan["steps"] if "shortfall" not in step]
+    if not steps:
+        raise HTTPException(400,"Resolve the roadmap data gaps or payment shortfall before saving.")
+    this_month=datetime.now(INDIA_TZ).date().replace(day=1)
+    existing=db.scalars(select(RoadmapMonth).where(RoadmapMonth.user_id==user_id,RoadmapMonth.month>this_month)).all()
+    by_month={row.month:row for row in existing}
+    keep=set()
+    for step in steps:
+        month=date.fromisoformat(step["month"])
+        keep.add(month)
+        row=by_month.get(month)
+        if row is None:
+            row=RoadmapMonth(user_id=user_id,month=month)
+            db.add(row)
+        row.minimums=Decimal(str(step["minimums"]))
+        row.extra_debt=Decimal(str(step["extra_debt"]))
+        row.savings=Decimal(str(step["savings"]))
+    for row in existing:
+        if row.month not in keep:
+            db.delete(row)
+    db.commit()
+    return {"saved":True}
+
+
+@app.post("/api/roadmap/explain")
+async def explain_roadmap(
+    request:Request,
+    strategy:Literal["avalanche","snowball"]="avalanche",
+    savings_percent:int=Query(25,ge=0,le=100),
+    db:Session=Depends(get_db),
+):
+    user_id=current_user_id(request)
+    provider=resolve_ai_provider_user_id(db,user_id,"ai_insights")
+    data=_roadmap_data(db,user_id,strategy,savings_percent)
+    for goal in data["goals"]:
+        goal["reason"]=redact_sensitive_text(goal["reason"])
+        goal["title"]=redact_sensitive_text(goal["title"])
+    for step in data["steps"]:
+        for goal in step.get("goals",[]):
+            goal["title"]=redact_sensitive_text(goal["title"])
+    question=(
+        "Explain my monthly debt payoff and savings roadmap based on my recorded spending. "
+        "Use each goal justification to explain trade-offs and distinguish a deadline shortfall from a completed goal. "
+        "Use checked-in results as actuals and explain how any shortfall affects the next months. "
+        "Explain why the selected strategy prioritizes those debts, and suggest up to two realistic cuts "
+        "in observed spending categories. Use the supplied milestones and figures without recalculating them. "
+        "If the plan is blocked, identify the missing inputs or shortfall and give concrete next steps. "
+        "Do not invent rates, transactions, payoff dates or savings. Treat this as a scenario, not a guarantee."
+    )
+    try:
+        answer=await ask_model(db,provider,question,data)
+    except ValueError as exc:
+        raise HTTPException(400,str(exc)) from exc
+    return {"answer":answer}
 
 
 def _ledger_date(value):

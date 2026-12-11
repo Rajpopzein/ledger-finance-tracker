@@ -126,6 +126,7 @@ function SelectedOverview(){
         summary={{bank_balance:data.balance?.bank,cash_balance:data.balance?.cash}}/>}
     </>}
     <QuickCash open={cashOpen} onClose={()=>setCashOpen(false)} onSaved={refresh}/>
+    <Button component={RouterLink} to="/roadmap" variant="outlined" sx={{alignSelf:'flex-start'}}>Open debt &amp; savings roadmap</Button>
     <Accordion slotProps={{transition:{unmountOnExit:true}}} variant="outlined">
       <AccordionSummary expandIcon={<ExpandMoreRoundedIcon/>}><Typography fontWeight={750}>Detailed dashboard</Typography></AccordionSummary>
       <AccordionDetails><OverviewDetails onChanged={refresh}/></AccordionDetails>
