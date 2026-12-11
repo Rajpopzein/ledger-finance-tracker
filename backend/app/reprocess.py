@@ -26,6 +26,7 @@ async def reprocess_statement(
     request: Request,
     account_id: int = Form(...),
     file: UploadFile = File(...),
+    password: str | None = Form(None),
     db: Session = Depends(get_db),
 ):
     user_id = current_user_id(request)
@@ -67,7 +68,7 @@ async def reprocess_statement(
         )
 
     try:
-        rows = parse_statement(file.filename or "statement.csv", content)
+        rows = parse_statement(file.filename or "statement.csv", content, password)
     except ValueError as exc:
         raise HTTPException(400, str(exc))
 

@@ -103,10 +103,15 @@ function SelectedOverview(){
       }}>
         {ownLedger&&<Metric label="Cash available" value={data.balance?money.format(data.balance.available):'—'}
           detail={data.balance?`Bank and cash · balance set ${formatDate(data.balance.snapshot_date)}`:'Set a bank and cash balance to get started.'}
-          action={<Stack direction="row" flexWrap="wrap" gap={.2} sx={{mt:.3}}>
-            <Button size="small" onClick={()=>setBalanceOpen(true)}>{data.balance?'Update balance':'Set balance'}</Button>
-            <Button size="small" onClick={()=>setCashOpen(true)}>Add transaction</Button>
-          </Stack>}/>}
+          action={<>
+            {data.opening_balance!=null&&<Typography variant="body2" sx={{mt:.65}}>
+              Opening balance {money.format(data.opening_balance)}
+            </Typography>}
+            <Stack direction="row" flexWrap="wrap" gap={.2} sx={{mt:.3}}>
+              <Button size="small" onClick={()=>setBalanceOpen(true)}>{data.balance?'Update balance':'Set balance'}</Button>
+              <Button size="small" onClick={()=>setCashOpen(true)}>Add transaction</Button>
+            </Stack>
+          </>}/>}
         <Metric label={period.key==='current'?'Spent this month':'Spent in period'} value={money.format(data.spent)}
           detail={data.from?`${formatDate(data.from)} – ${formatDate(data.through)}`:`Through ${formatDate(data.through)}`}/>
         <Metric label="Needs review" value={String(data.pending_transactions+data.pending_statement_rows)}

@@ -44,39 +44,41 @@ def _balance_deltas(items):
     return bank_delta, cash_delta
 
 
-def _balance_at(db: Session, user_id: int, at: datetime):
+def _balance_at(db: Session, user_id: int, at: datetime | None = None):
+    snapshot_cutoff = at or datetime.now(timezone.utc)
     snapshot = db.scalar(
         select(BalanceSnapshot)
         .where(
             BalanceSnapshot.user_id == user_id,
-            BalanceSnapshot.as_of <= at,
+            BalanceSnapshot.as_of <= snapshot_cutoff,
         )
         .order_by(BalanceSnapshot.as_of.desc(), BalanceSnapshot.id.desc())
         .limit(1)
     )
 
-    if snapshot:
-        bank = Decimal(snapshot.bank_balance)
-        cash = Decimal(snapshot.cash_balance)
-        baseline_at = snapshot.as_of
-    else:
-        current = db.scalar(
-            select(AvailableBalance).where(AvailableBalance.user_id == user_id)
+    manual = db.scalar(
+        select(AvailableBalance).where(
+            AvailableBalance.user_id == user_id,
+            AvailableBalance.as_of <= snapshot_cutoff,
         )
-        if not current or current.as_of > at:
-            return None
-        bank = Decimal(current.bank_balance)
-        cash = Decimal(current.cash_balance)
-        baseline_at = current.as_of
+    )
+    # Older installations may have a current balance without a history row.
+    baseline = manual if manual and (not snapshot or manual.as_of > snapshot.as_of) else snapshot
+    if baseline is None:
+        return None
+    bank = Decimal(baseline.bank_balance)
+    cash = Decimal(baseline.cash_balance)
+    baseline_at = baseline.as_of
 
-    rows = db.scalars(
-        select(Transaction).where(
-            Transaction.user_id == user_id,
-            Transaction.excluded_from_analytics == False,
-            Transaction.txn_at > baseline_at,
-            Transaction.txn_at <= at,
-        )
-    ).all()
+    lower_bound = Transaction.txn_at >= baseline_at if baseline is manual else Transaction.txn_at > baseline_at
+    stmt = select(Transaction).where(
+        Transaction.user_id == user_id,
+        Transaction.excluded_from_analytics == False,
+        lower_bound,
+    )
+    if at is not None:
+        stmt = stmt.where(Transaction.txn_at <= at)
+    rows = db.scalars(stmt).all()
     bank_delta, cash_delta = _balance_deltas(rows)
     bank += bank_delta
     cash += cash_delta

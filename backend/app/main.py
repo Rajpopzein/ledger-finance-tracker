@@ -25,10 +25,11 @@ from .services.roadmap import allocate_goals, month_after, monthly_projection
 from .roadmap_tracking import router as roadmap_tracking_router, lock_owner, progress, tracked_months
 from .upi_imports import router as upi_imports_router
 from .bank_imports import router as bank_imports_router
+from .reprocess import router as reprocess_router
 from .finance_features import router as finance_features_router
 from .shortcuts import router as shortcuts_router
 from .investments import router as investments_router
-from .accounting_core import router as accounting_core_router
+from .accounting_core import _balance_at, router as accounting_core_router
 from .planning import migrate_legacy_budgets, router as planning_router
 from .bills import router as bills_router
 from .users import router as users_router, current_user_id, linked_user_ids, resolve_ai_provider_user_id, require_family_ai_insights, scoped_family_user_ids, shared_linked_user_ids
@@ -50,6 +51,7 @@ CONFIGURED_CORS_ORIGINS={x.strip().rstrip("/") for x in settings.cors_origins.sp
 app = FastAPI(title="Ledger v1 API")
 app.include_router(upi_imports_router)
 app.include_router(bank_imports_router)
+app.include_router(reprocess_router)
 app.include_router(users_router)
 app.include_router(finance_features_router)
 app.include_router(shortcuts_router)
@@ -246,42 +248,17 @@ DEFAULT_CATEGORIES=["Food & Dining","Fuel","Groceries","EMI & Loans","Shopping",
 def _serialize_accounts(rows):
     return [{"id":a.id,"name":a.name,"institution":a.institution,"mask":a.account_mask,"type":a.type} for a in rows]
 
-def _balance_deltas(items):
-    bank_delta=Decimal("0")
-    cash_delta=Decimal("0")
-    for t in items:
-        if t.txn_type=="internal_transfer" or t.txn_type=="credit_card_purchase" or t.payment_method=="credit_card":
-            continue
-        delta=t.amount if t.direction=="credit" else -t.amount
-        is_cash=t.payment_method=="cash" or (t.account is not None and t.account.type=="cash")
-        if is_cash:
-            cash_delta+=delta
-        else:
-            bank_delta+=delta
-    return bank_delta,cash_delta
-
 def _current_available_balance(db:Session,user_id:int,through:datetime|None=None):
-    snapshot=db.scalar(select(AvailableBalance).where(AvailableBalance.user_id==user_id))
-    if not snapshot:
+    state=_balance_at(db,user_id,through)
+    if state is None:
         return None
-    stmt=select(Transaction).where(
-        Transaction.user_id==user_id,
-        Transaction.excluded_from_analytics==False,
-        Transaction.txn_at>=snapshot.as_of,
-    )
-    if through is not None:
-        stmt=stmt.where(Transaction.txn_at<=through)
-    rows=db.scalars(stmt).all()
-    bank_delta,cash_delta=_balance_deltas(rows)
-    bank=Decimal(snapshot.bank_balance)+bank_delta
-    cash=Decimal(snapshot.cash_balance)+cash_delta
-    return {
-        "configured":True,
-        "bank_balance":bank,
-        "cash_balance":cash,
-        "total":bank+cash,
-        "as_of":snapshot.as_of,
-    }
+    return {**state,"configured":True,"as_of":state["baseline_at"]}
+
+
+def _opening_balance_at(db:Session,user_id:int,start_date:date):
+    start,_=_bounds(start_date,None)
+    state=_balance_at(db,user_id,start-timedelta(microseconds=1))
+    return state["total"] if state is not None else None
 
 @app.get("/api/balance")
 def get_available_balance(request:Request, db:Session=Depends(get_db)):
@@ -662,10 +639,13 @@ def overview(
     user_ids=_scope_user_ids(request,db,family_scope,family_user_id,"transactions",True)
     end,confirmed,pending=_overview_items(db,user_ids,from_date,to_date)
     balance=None
+    opening_balance=None
     reconciliation=[]
     if family_scope=="self" and family_user_id is None:
         user_id=current_user_id(request)
         balance=_current_available_balance(db,user_id,datetime.now(timezone.utc))
+        if from_date is not None:
+            opening_balance=_opening_balance_at(db,user_id,from_date)
         start,stop=_bounds(from_date,end)
         stmt=select(ReconciliationItem).where(
             ReconciliationItem.user_id==user_id,ReconciliationItem.status=="needs_review",
@@ -688,6 +668,7 @@ def overview(
         **_overview_totals(confirmed),
         "from":from_date,
         "through":end,
+        "opening_balance":float(opening_balance) if opening_balance is not None else None,
         "balance":None if balance is None else {"available":float(balance["total"]),"snapshot_date":_ledger_date(balance["as_of"]),"bank":float(balance["bank_balance"]),"cash":float(balance["cash_balance"])},
         "transaction_count":len(confirmed)+len(pending),
         "pending_transactions":len(pending),
@@ -1111,6 +1092,7 @@ def summary(
     new_income=sum((t.amount for t in items if t.direction=="credit" and t.txn_type!="internal_transfer"),Decimal("0"))
     spent=sum((t.amount for t in items if t.direction=="debit" and t.txn_type not in ("internal_transfer","investment")),Decimal("0"))
 
+    own_scope=family_scope=="self" and family_user_id is None and len(transaction_user_ids)==1
     opening_balance=Decimal("0")
     opening_cash_outflow=Decimal("0")
     if from_date is not None:
@@ -1130,6 +1112,10 @@ def summary(
             and t.payment_method!="credit_card"
         ),Decimal("0"))
         opening_balance=opening_income-opening_spent
+        if own_scope:
+            recorded_opening=_opening_balance_at(db,transaction_user_ids[0],from_date)
+            if recorded_opening is not None:
+                opening_balance=recorded_opening
 
     income=opening_balance+new_income
     current_cash_outflow=sum((
@@ -1158,7 +1144,7 @@ def summary(
         for holding in investment_rows
     ),Decimal("0"))
     balance_state=None
-    if family_scope=="self" and family_user_id is None and len(transaction_user_ids)==1:
+    if own_scope:
         balance_state=_current_available_balance(db,transaction_user_ids[0])
         if balance_state:
             liquid_balance=balance_state["total"]
@@ -1234,6 +1220,10 @@ def summary(
             if t.direction=="debit" and t.txn_type not in ("internal_transfer","investment")
         ),Decimal("0"))
         m_opening=m_opening_income-m_opening_spent
+        if own_scope:
+            recorded_opening=_opening_balance_at(db,transaction_user_ids[0],month_start)
+            if recorded_opening is not None:
+                m_opening=recorded_opening
         months.append({
             "label":month_start.strftime("%b"),
             "opening_balance":float(m_opening),
@@ -1327,7 +1317,7 @@ async def preview(request:Request, account_id:int=Form(...), file:UploadFile=Fil
     if not rows:
         raise HTTPException(
             400,
-            "No transaction rows could be parsed from this statement. Check the bank CSV/XLSX headers and date/amount columns."
+            "No transaction rows could be parsed from this statement. Use a searchable bank PDF or check the CSV/XLSX date and amount columns."
         )
     if already_imported:
         return {
@@ -1664,7 +1654,7 @@ async def ai_ask(body:AIQuestion, request:Request, db:Session=Depends(get_db)):
             estimated_net_worth=float(data["net_worth"]),
         )
         safe["data_notes"].extend([
-            "opening_balance_reconstructed is historical ledger carry-forward and must not be described as current-period income.",
+            "opening_balance_reconstructed is a carried-forward balance based on a recorded balance or earlier ledger activity and must not be described as current-period income.",
             "available is floored at zero; overspent_by carries any negative period cash-flow amount.",
         ])
     try:

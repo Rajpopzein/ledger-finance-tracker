@@ -11,9 +11,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .db import get_db
+from .accounting_core import _balance_at
 from .models import (
     Account,
-    AvailableBalance,
     Budget,
     MonthlyBudget,
     Category,
@@ -46,45 +46,6 @@ def _category(db: Session, user_id: int, name: str):
     db.add(row)
     db.flush()
     return row
-
-
-def _current_balance(db: Session, user_id: int):
-    snapshot = db.scalar(
-        select(AvailableBalance).where(AvailableBalance.user_id == user_id)
-    )
-    if not snapshot:
-        return None
-    rows = db.scalars(
-        select(Transaction).where(
-            Transaction.user_id == user_id,
-            Transaction.excluded_from_analytics == False,
-            Transaction.txn_at >= snapshot.as_of,
-        )
-    ).all()
-    bank_delta = Decimal("0")
-    cash_delta = Decimal("0")
-    for tx in rows:
-        if (
-            tx.txn_type in ("internal_transfer", "credit_card_purchase")
-            or tx.payment_method == "credit_card"
-        ):
-            continue
-        delta = tx.amount if tx.direction == "credit" else -tx.amount
-        is_cash = tx.payment_method == "cash" or (
-            tx.account is not None and tx.account.type == "cash"
-        )
-        if is_cash:
-            cash_delta += delta
-        else:
-            bank_delta += delta
-    bank = Decimal(snapshot.bank_balance) + bank_delta
-    cash = Decimal(snapshot.cash_balance) + cash_delta
-    return {
-        "bank_balance": bank,
-        "cash_balance": cash,
-        "total": bank + cash,
-        "as_of": snapshot.as_of,
-    }
 
 
 def _transfer_status(outgoing: Transaction, incoming: Transaction):
@@ -843,7 +804,7 @@ def planning_summary(
     upcoming = expanded
     upcoming.sort(key=lambda item: item["next_due_date"])
     committed = sum((Decimal(str(item["amount"])) for item in upcoming), Decimal("0"))
-    balance = _current_balance(db, user_id)
+    balance = _balance_at(db, user_id)
     available = balance["total"] if balance else Decimal("0")
     safe = max(Decimal("0"), available - committed)
 

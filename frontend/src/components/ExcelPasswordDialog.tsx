@@ -13,6 +13,7 @@ import {
 type Props={
   open:boolean
   fileName?:string
+  fileType?:'Excel'|'PDF'
   password:string
   busy?:boolean
   error?:string
@@ -24,6 +25,7 @@ type Props={
 export default function ExcelPasswordDialog({
   open,
   fileName,
+  fileType='Excel',
   password,
   busy=false,
   error='',
@@ -41,12 +43,12 @@ export default function ExcelPasswordDialog({
     <DialogContent>
       <Stack spacing={1.5} sx={{pt:.5}}>
         <Typography variant="body2" color="text.secondary">
-          {fileName||'This Excel file'} is password-protected. Enter its password to open and import it.
+          {fileName||`This ${fileType} file`} is password-protected. Enter its password to open and import it.
         </Typography>
         <TextField
           autoFocus
           fullWidth
-          label="Excel password"
+          label={`${fileType} password`}
           type="password"
           value={password}
           disabled={busy}

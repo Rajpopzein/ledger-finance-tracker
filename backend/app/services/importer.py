@@ -3,6 +3,8 @@ from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from openpyxl import load_workbook
 import xlrd
+from pypdf import PdfReader
+from pypdf.errors import PyPdfError
 
 from .excel_security import unlock_excel
 
@@ -10,11 +12,11 @@ DATE_KEYS = ["date", "transaction date", "txn date", "value date", "value dt", "
 DESC_KEYS = ["description", "narration", "details", "transaction remarks", "remarks", "particulars", "transaction details"]
 DEBIT_KEYS = [
     "debit", "withdrawal", "withdrawal amt", "withdrawal amount",
-    "withdrawal dr", "debit amount", "debit amt", "dr amount"
+    "withdrawal dr", "withdrawal amt inr", "debit amount inr", "debit amount", "debit amt", "dr amount"
 ]
 CREDIT_KEYS = [
     "credit", "deposit", "deposit amt", "deposit amount",
-    "deposit cr", "credit amount", "credit amt", "cr amount"
+    "deposit cr", "deposit amt inr", "credit amount inr", "credit amount", "credit amt", "cr amount"
 ]
 AMOUNT_KEYS = ["amount", "transaction amount", "txn amount"]
 COMBINED_AMOUNT_KEYS = [
@@ -197,7 +199,7 @@ def _balance_order(items):
 
     return previous_matches >= next_matches
 
-def normalize_rows(rows):
+def normalize_rows(rows, *, strict=False):
     parsed = []
 
     for row in rows:
@@ -290,7 +292,7 @@ def normalize_rows(rows):
         balance_direction = _balance_direction(parsed, index, prefer_previous)
 
         # Running-balance arithmetic is the strongest available signal.
-        if balance_direction:
+        if balance_direction and (not strict or item["direction"] is None):
             item["direction"] = balance_direction
             item["direction_source"] = "balance"
 
@@ -306,7 +308,7 @@ def normalize_rows(rows):
             "bank_ref": item["bank_ref"],
         })
 
-    if unresolved and not out:
+    if unresolved and (strict or not out):
         raise ValueError(
             "Transaction amounts were found, but debit/credit direction could not be determined safely. "
             "This statement needs a bank-specific mapping."
@@ -314,8 +316,75 @@ def normalize_rows(rows):
 
     return out
 
+_PDF_CELL = re.compile(r"\S(?:.*?\S)?(?=\s{2,}|\s*$)")
+_PDF_DATE = re.compile(r"^\s*(\d{4}-\d{2}-\d{2}|\d{1,2}[-/]\d{1,2}[-/]\d{2,4}|\d{1,2}[- ]+[A-Za-z]{3}[- ]+\d{2,4})(?=\s|$)")
+_PDF_AMOUNT = re.compile(r"^(?:[-–—]|(?:INR\s*|₹\s*)?\(?[+-]?(?:\d{1,3}(?:,\d{2,3})+|\d+)(?:\.\d{1,2})?\)?(?:\s*(?:DR|CR))?)$", re.I)
+_PDF_BALANCE_COLUMNS = _aliases(BALANCE_KEYS)
+_PDF_MONEY_COLUMNS = DEBIT_ALIASES | CREDIT_ALIASES | AMOUNT_ALIASES | COMBINED_AMOUNT_ALIASES | _PDF_BALANCE_COLUMNS
+
+
+def _pdf_statement_rows(content, password):
+    try:
+        reader = PdfReader(io.BytesIO(content))
+        if reader.is_encrypted and not reader.decrypt(password or ""):
+            raise ValueError("PDF_PASSWORD_INVALID" if password else "PDF_PASSWORD_REQUIRED")
+        pages = [page.extract_text(extraction_mode="layout") or "" for page in reader.pages]
+    except (PyPdfError, OSError) as exc:
+        raise ValueError("Could not open this PDF. Download a fresh statement from your bank.") from exc
+
+    if not any(page.strip() for page in pages):
+        raise ValueError("This PDF has no selectable text. Use an e-statement PDF or export CSV/XLSX.")
+
+    money_columns = []
+    text_columns = []
+    rows = []
+    for page in pages:
+        for line in page.splitlines():
+            cells = list(_PDF_CELL.finditer(line))
+            if _looks_like_header([cell.group() for cell in cells]):
+                money_columns = [cell for cell in cells if _norm_header(cell.group()) in _PDF_MONEY_COLUMNS]
+                text_columns = [cell for cell in cells if cell not in money_columns]
+                continue
+            if not money_columns or not _PDF_DATE.match(line):
+                continue
+
+            values = {}
+            for cell in cells:
+                nearest_text = min(text_columns, key=lambda column: abs(column.start()-cell.start()))
+                def money_distance(column):
+                    return min(abs(column.start()-cell.start()), abs(column.end()-cell.end()))
+
+                nearest_money = min(money_columns, key=money_distance)
+                # Numeric columns are often right-aligned, while narration and references are left-aligned.
+                is_amount = bool(_PDF_AMOUNT.fullmatch(cell.group()))
+                if is_amount and money_distance(nearest_money) <= abs(nearest_text.start()-cell.start()):
+                    column = nearest_money
+                else:
+                    column = nearest_text
+                header = column.group()
+                if header in values:
+                    raise ValueError("This PDF has an ambiguous transaction row. Export the bank statement as CSV or XLSX.")
+                values[header] = cell.group()
+
+            date_column = _key(values, DATE_KEYS)
+            description_column = _key(values, DESC_KEYS)
+            amounts = [values[column.group()] for column in money_columns if column.group() in values
+                       and _norm_header(column.group()) not in _PDF_BALANCE_COLUMNS]
+            if not date_column or not description_column or sum(_decimal(value) != 0 for value in amounts) != 1:
+                raise ValueError("Could not read a transaction row safely. Export the bank statement as CSV or XLSX.")
+            _date(values[date_column])
+            rows.append(values)
+
+    if not rows:
+        raise ValueError("Could not find a supported transaction table in this PDF. Export the bank statement as CSV or XLSX.")
+    return rows
+
+
 def parse_statement(name: str, content: bytes, password: str | None = None):
     lower = name.lower()
+
+    if lower.endswith(".pdf"):
+        return normalize_rows(_pdf_statement_rows(content, password), strict=True)
 
     if lower.endswith((".xlsx", ".xls")):
         content = unlock_excel(name, content, password)
@@ -352,4 +421,4 @@ def parse_statement(name: str, content: bytes, password: str | None = None):
         rows = _rows_from_matrix(matrix)
         return normalize_rows(rows)
 
-    raise ValueError("Only CSV, XLSX and XLS are enabled in v1")
+    raise ValueError("Upload a PDF, CSV, XLSX or XLS bank statement")

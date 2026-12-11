@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from backend.app import main
 from backend.app.db import Base
-from backend.app.models import AIConversation, AISetting, Transaction, User
+from backend.app.models import AIConversation, AISetting, AvailableBalance, BalanceSnapshot, Transaction, User
 from backend.app.schemas import AIQuestion, LedgerClarification
 
 
@@ -93,3 +93,33 @@ def test_ask_ledger_rejects_out_of_scope_clarification(ledger):
     with pytest.raises(HTTPException) as exc:
         asyncio.run(main.ai_ask(body, request, db))
     assert exc.value.status_code == 409
+
+
+
+def test_month_end_balance_carries_forward_without_counting_as_income(ledger):
+    db, request = ledger
+    # Nov 30 at the end of the day in India, before the December ledger entries.
+    db.add(BalanceSnapshot(
+        user_id=1, bank_balance=Decimal("1000"), cash_balance=Decimal("200"),
+        as_of=datetime(2025, 11, 30, 18, 29, 59, 999999, tzinfo=timezone.utc),
+        source="month_end",
+    ))
+    db.commit()
+    start, end = date(2025, 12, 1), date(2025, 12, 11)
+    through = datetime(2025, 12, 11, 18, tzinfo=timezone.utc)
+    data = main.overview(request, start, end, db=db)
+    report = main.summary(request, start, end, db=db)
+
+    assert data["opening_balance"] == report["opening_balance"] == 1200
+    assert report["cashflow"][-1]["opening_balance"] == 1200
+    assert report["new_income"] == 0
+    assert main._current_available_balance(db, 1, through)["total"] == Decimal("650")
+
+    # A later manual balance takes effect for current cash and leaves December's opening intact.
+    db.add(AvailableBalance(
+        user_id=1, bank_balance=Decimal("700"), cash_balance=Decimal("50"),
+        as_of=datetime(2025, 12, 11, 12, tzinfo=timezone.utc),
+    ))
+    db.commit()
+    assert main._current_available_balance(db, 1, through)["total"] == Decimal("750")
+    assert main.overview(request, start, end, db=db)["opening_balance"] == 1200

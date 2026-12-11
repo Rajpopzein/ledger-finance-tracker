@@ -133,6 +133,7 @@ export type InvestmentList={
 export type OverviewData={
   from:string|null
   through:string
+  opening_balance?:number|null
   spent:number
   balance:{available:number;snapshot_date:string;bank:number;cash:number}|null
   transaction_count:number

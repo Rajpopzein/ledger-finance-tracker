@@ -23,8 +23,8 @@ import ExcelPasswordDialog from './ExcelPasswordDialog'
 type ImportStage='idle'|'uploading'|'committing'|'reprocessing'
 
 const passwordMessage=(message:string)=>{
-  if(message==='EXCEL_PASSWORD_REQUIRED')return ''
-  if(message==='EXCEL_PASSWORD_INVALID')return 'Incorrect password. Try again.'
+  if(message==='EXCEL_PASSWORD_REQUIRED'||message==='PDF_PASSWORD_REQUIRED')return ''
+  if(message==='EXCEL_PASSWORD_INVALID'||message==='PDF_PASSWORD_INVALID')return 'Incorrect password. Try again.'
   return null
 }
 
@@ -51,7 +51,7 @@ export default function BankImport(){
     setAccount(accounts[0]?.id)
   },[allAccounts,account])
 
-  function handleProtectedExcel(message:string){
+  function handleProtectedStatement(message:string){
     const promptError=passwordMessage(message)
     if(promptError===null)return false
     setError('')
@@ -71,7 +71,7 @@ export default function BankImport(){
       setPasswordOpen(false)
       setPasswordError('')
     }catch(e:any){
-      if(!handleProtectedExcel(e?.message||'')){
+      if(!handleProtectedStatement(e?.message||'')){
         setError(e.message||'Could not parse this statement.')
       }
     }finally{
@@ -86,6 +86,17 @@ export default function BankImport(){
     setPasswordOpen(false)
     setPasswordError('')
     await loadPreview(file,'')
+  }
+
+  function changeAccount(value:number){
+    setAccount(value)
+    setPreview(null)
+    setSelectedFile(null)
+    setFileName('')
+    setPassword('')
+    setPasswordOpen(false)
+    setPasswordError('')
+    setError('')
   }
 
   async function unlockFile(){
@@ -104,7 +115,7 @@ export default function BankImport(){
       setPasswordOpen(false)
       setPasswordError('')
     }catch(e:any){
-      if(!handleProtectedExcel(e?.message||'')){
+      if(!handleProtectedStatement(e?.message||'')){
         setError(e.message||'Could not import this statement.')
       }
     }finally{
@@ -123,7 +134,7 @@ export default function BankImport(){
       setPasswordOpen(false)
       setPasswordError('')
     }catch(e:any){
-      if(!handleProtectedExcel(e?.message||'')){
+      if(!handleProtectedStatement(e?.message||'')){
         setError(e.message||'Could not reprocess this statement.')
       }
     }finally{
@@ -142,7 +153,7 @@ export default function BankImport(){
                 label="Bank account"
                 value={account||''}
                 disabled={busy}
-                onChange={e=>setAccount(Number(e.target.value))}
+                onChange={e=>changeAccount(Number(e.target.value))}
               >
                 {accounts.map(a=><MenuItem key={a.id} value={a.id}>{a.name}</MenuItem>)}
               </Select>
@@ -156,11 +167,11 @@ export default function BankImport(){
               sx={{minHeight:{xs:92,sm:110},borderStyle:'dashed',display:'flex',flexDirection:'column',gap:.5}}
             >
               <Typography fontWeight={750}>{stage==='uploading'?'Uploading & checking…':fileName?'Choose another statement':'Choose statement'}</Typography>
-              <Typography variant="caption" color="text.secondary">{fileName||'CSV, XLSX or XLS'}</Typography>
+              <Typography variant="caption" color="text.secondary">{fileName||'PDF, CSV, XLSX or XLS'}</Typography>
               <input
                 hidden
                 type="file"
-                accept=".csv,.xlsx,.xls"
+                accept=".pdf,.csv,.xlsx,.xls"
                 onChange={e=>{
                   const file=e.target.files?.[0]
                   if(file)pick(file)
@@ -249,6 +260,7 @@ export default function BankImport(){
     <ExcelPasswordDialog
       open={passwordOpen}
       fileName={fileName}
+      fileType={/\.pdf$/i.test(fileName)?'PDF':'Excel'}
       password={password}
       busy={stage==='uploading'}
       error={passwordError}
