@@ -1,5 +1,6 @@
 from datetime import datetime, date
 from decimal import Decimal
+from typing import Literal
 from pydantic import BaseModel, EmailStr, Field
 
 class UserSignup(BaseModel):
@@ -128,6 +129,11 @@ class AISettingsIn(BaseModel):
     allow_balances: bool = False
     allow_notes: bool = False
 
+class LedgerClarification(BaseModel):
+    transaction_id: int = Field(gt=0)
+    choice: Literal["transfer", "expense", "unsure"]
+
+
 class AIQuestion(BaseModel):
     question: str = Field(min_length=2, max_length=500)
     from_date: date | None = None
@@ -135,6 +141,8 @@ class AIQuestion(BaseModel):
     family_scope: str = Field(default="self", pattern="^(self|family|all)$")
     family_user_id: int | None = None
     provider_user_id: int | None = None
+    overview: bool = False
+    clarification: LedgerClarification | None = None
 
 
 class AICategorizeRequest(BaseModel):

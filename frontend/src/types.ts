@@ -128,3 +128,19 @@ export type InvestmentList={
   pnl:number
   count:number
 }
+
+
+export type OverviewData={
+  from:string|null
+  through:string
+  spent:number
+  balance:{available:number;snapshot_date:string;bank:number;cash:number}|null
+  transaction_count:number
+  pending_transactions:number
+  pending_statement_rows:number
+  categories:{name:string;amount:number}[]
+  reviews:{id:number;kind:'transaction'|'duplicate'|'statement';label:string;date:string;amount:number}[]
+}
+
+export type LedgerClarification={transaction_id:number;amount:number;date:string}
+export type LedgerClarificationChoice='transfer'|'expense'|'unsure'

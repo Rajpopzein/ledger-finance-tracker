@@ -1,3 +1,4 @@
+import type {LedgerClarification,LedgerClarificationChoice,OverviewData} from '../types'
 import {invalidateViewCache} from '../viewCache'
 const IS_NATIVE_APP=
   Boolean(import.meta.env.TAURI_ENV_PLATFORM)||
@@ -81,6 +82,13 @@ export const api={
    try{return await req<any>('/auth/logout',{method:'POST'})}
    finally{localStorage.removeItem(SESSION_KEY)}
  },
+ overview:(from:string,to:string,familyScope:string,familyUserId?:number)=>{
+   const params=new URLSearchParams({family_scope:familyScope})
+   if(from)params.set('from_date',from)
+   if(to)params.set('to_date',to)
+   if(familyUserId)params.set('family_user_id',String(familyUserId))
+   return req<OverviewData>(`/overview?${params}`)
+ },
  summary:(from?:string,to?:string,familyScope='self',familyMemberId?:number)=>{
    const p=new URLSearchParams()
    if(from)p.set('from_date',from)
@@ -96,6 +104,7 @@ export const api={
    familyScope?:string
    familyUserId?:number
    accountId?:number
+   transactionId?:number
    status?:string
    direction?:'debit'|'credit'
    page?:number
@@ -108,6 +117,7 @@ export const api={
    p.set('family_scope',opts.familyScope||'self')
    if(opts.familyUserId)p.set('family_user_id',String(opts.familyUserId))
    if(opts.accountId)p.set('account_id',String(opts.accountId))
+   if(opts.transactionId)p.set('transaction_id',String(opts.transactionId))
    if(opts.status)p.set('status',opts.status)
    if(opts.direction)p.set('direction',opts.direction)
    p.set('page',String(opts.page||1))
@@ -251,6 +261,13 @@ export const api={
  deleteAIHistory:(id:number)=>req<any>(`/ai/history/${id}`,{method:'DELETE'}),
  clearAIHistory:()=>req<any>('/ai/history',{method:'DELETE'}),
  saveAI:(body:any)=>req('/ai/settings',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),
+ askLedger:(question:string,from:string,to:string,familyScope:string,familyUserId?:number,clarification?:{
+   transaction_id:number;choice:LedgerClarificationChoice
+ },providerUserId?:number)=>req<{answer:string;clarification?:never}|{clarification:LedgerClarification;answer?:never}>('/ai/ask',{
+   method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+     question,from_date:from||null,to_date:to||null,family_scope:familyScope,family_user_id:familyUserId,provider_user_id:providerUserId,overview:true,clarification,
+   }),
+ }),
  askAI:(question:string,from?:string,to?:string,familyScope='self',familyUserId?:number,providerUserId?:number)=>req<any>('/ai/ask',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
    question,
    from_date:from||null,

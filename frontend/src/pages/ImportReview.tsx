@@ -46,7 +46,7 @@ export default function ImportReview(){
     {mode==='bank'&&<BankImport/>}
     {mode==='upi'&&<UPIImport/>}
     {mode==='bill'&&<BillImport/>}
-    {mode==='reconciliation'&&<ReconciliationCenter/>}
+    {mode==='reconciliation'&&<ReconciliationCenter itemId={Number(searchParams.get('item'))||undefined}/>}
     {mode==='debt'&&<DebtImport/>}
     {mode==='investment'&&<InvestmentImport/>}
   </Stack>

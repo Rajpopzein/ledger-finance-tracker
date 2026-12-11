@@ -3,6 +3,8 @@ import {NavLink,Outlet,useLocation,useNavigate} from 'react-router-dom'
 import {
   Avatar,
   Box,
+  BottomNavigation,
+  BottomNavigationAction,
   Divider,
   Drawer,
   FormControl,
@@ -37,9 +39,16 @@ const nav=[
   {to:'/transactions',label:'Transactions',icon:<ReceiptLongRoundedIcon/>},
   {to:'/debts',label:'Debts',icon:<AccountBalanceRoundedIcon/>},
   {to:'/investments',label:'Investments',icon:<ShowChartRoundedIcon/>},
-  {to:'/import',label:'Import',icon:<UploadFileRoundedIcon/>},
+  {to:'/import',label:'Import & Review',icon:<UploadFileRoundedIcon/>},
   {to:'/ai',label:'AI Insights',icon:<AutoAwesomeRoundedIcon/>},
   {to:'/profile',label:'Profile & Settings',icon:<PersonRoundedIcon/>},
+]
+
+const mobileNav=[
+  {to:'/',label:'Overview',icon:<DashboardRoundedIcon/>},
+  {to:'/transactions',label:'Transactions',icon:<ReceiptLongRoundedIcon/>},
+  {to:'/import',label:'Review',icon:<UploadFileRoundedIcon/>},
+  {to:'/profile',label:'Profile',icon:<PersonRoundedIcon/>},
 ]
 
 function Shell(){
@@ -52,6 +61,7 @@ function Shell(){
   const desktop=useMediaQuery(theme.breakpoints.up('md'))
   const location=useLocation()
   const navigate=useNavigate()
+  const isOverview=location.pathname==='/'
 
 
   const profileName=auth?.name||'User'
@@ -208,6 +218,7 @@ function Shell(){
           alignItems={{md:'center'}}
           justifyContent="space-between"
         >
+          {isOverview&&<Typography variant="h1" sx={{fontSize:{xs:'1.65rem',sm:'2rem'}}}>Finance overview</Typography>}
           <Box sx={{
             display:'grid',
             gridTemplateColumns:{xs:'repeat(2,minmax(0,1fr))',sm:'160px 210px'},
@@ -221,7 +232,7 @@ function Shell(){
                 aria-label="Select period"
                 sx={{'& .MuiSelect-select':{py:1,fontSize:{xs:13,sm:14}}}}
               >
-                {options.map(o=><MenuItem key={o.key} value={o.key}>{o.label}</MenuItem>)}
+                {options.map(o=><MenuItem key={o.key} value={o.key}>{o.key==='current'&&isOverview?new Date(o.from+'T12:00:00').toLocaleDateString('en-IN',{month:'long',year:'numeric'}):o.label}</MenuItem>)}
               </Select>
             </FormControl>
 
@@ -240,13 +251,13 @@ function Shell(){
             </FormControl>
           </Box>
 
-          <Typography
+          {!isOverview&&<Typography
             variant="caption"
             color="text.secondary"
             sx={{textAlign:{xs:'left',md:'right'},lineHeight:1.35}}
           >
             {period.rangeLabel}
-          </Typography>
+          </Typography>}
         </Stack>
       </Box>
 
@@ -266,13 +277,28 @@ function Shell(){
           lg:'calc(24px + var(--safe-area-right))',
         },
         pb:{
-          xs:'calc(24px + var(--safe-area-bottom))',
+          xs:'calc(78px + var(--safe-area-bottom))',
           md:'calc(24px + var(--safe-area-bottom))',
         },
       }}>
         <Outlet/>
       </Box>
     </Box>
+    {!desktop&&<BottomNavigation
+      component="nav" aria-label="Main navigation" showLabels
+      value={mobileNav.some(item=>item.to===location.pathname)?location.pathname:false}
+      sx={{
+        position:'fixed',bottom:0,left:0,right:0,zIndex:20,
+        height:'calc(58px + var(--safe-area-bottom, 0px))',
+        pb:'var(--safe-area-bottom, 0px)',pl:'var(--safe-area-left, 0px)',pr:'var(--safe-area-right, 0px)',
+        borderTop:1,borderColor:'divider',bgcolor:'background.paper',
+        '& .MuiBottomNavigationAction-root':{minWidth:0,maxWidth:120,px:.5},
+        '& .MuiBottomNavigationAction-label':{fontSize:'.72rem'},
+      }}
+    >
+      {mobileNav.map(item=><BottomNavigationAction key={item.to} component={NavLink} end
+        to={item.to==='/import'?'/import?tab=reconciliation':item.to} value={item.to} label={item.label} icon={item.icon}/>)}
+    </BottomNavigation>}
   </Box>
 }
 

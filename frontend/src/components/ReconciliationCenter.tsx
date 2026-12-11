@@ -1,3 +1,4 @@
+import {Link as RouterLink} from 'react-router-dom'
 import {useEffect,useState} from 'react'
 import {
   Alert,
@@ -20,7 +21,7 @@ const money=(n:number)=>new Intl.NumberFormat('en-IN',{
   maximumFractionDigits:0,
 }).format(n)
 
-export default function ReconciliationCenter(){
+export default function ReconciliationCenter({itemId}:{itemId?:number}){
   const {resolvedMode}=useUI()
   const clay=claySx(resolvedMode)
   const [items,setItems]=useState<any[]>([])
@@ -67,7 +68,10 @@ export default function ReconciliationCenter(){
     }
   }
 
+  const visibleItems=itemId?items.filter(item=>item.id===itemId):items
+
   return <Stack spacing={1.5}>
+    {itemId&&<Button component={RouterLink} to="/import?tab=reconciliation">Show all statement rows</Button>}
     <Paper sx={{...clay,p:{xs:1.4,sm:2}}}>
       <Stack direction={{xs:'column',sm:'row'}} justifyContent="space-between" spacing={1}>
         <Box>
@@ -91,7 +95,9 @@ export default function ReconciliationCenter(){
       No unresolved statement rows. Your imported transactions are reconciled.
     </Alert>}
 
-    {items.map(item=><Paper key={item.id} sx={{...clay,p:{xs:1.4,sm:2}}}>
+    {!loading&&itemId&&!visibleItems.length&&<Alert severity="info">This statement row is no longer awaiting review.</Alert>}
+
+    {visibleItems.map(item=><Paper key={item.id} sx={{...clay,p:{xs:1.4,sm:2}}}>
       <Stack spacing={1.4}>
         <Stack direction={{xs:'column',sm:'row'}} justifyContent="space-between" spacing={1}>
           <Box>

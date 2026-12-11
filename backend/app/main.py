@@ -14,12 +14,12 @@ from sqlalchemy.orm import Session
 
 from .config import settings
 from .db import Base, SessionLocal, engine, get_db
-from .models import Account, AvailableBalance, BalanceSnapshot, Category, CreditCardTransactionLink, InternalTransfer, Transaction, TransactionSource, ImportBatch, ImportPreview, AIConversation, AISetting, Owner, User, Debt, DebtPayment, InvestmentHolding
+from .models import Account, AvailableBalance, BalanceSnapshot, Category, CreditCardTransactionLink, InternalTransfer, Transaction, TransactionSource, ImportBatch, ImportPreview, ReconciliationItem, AIConversation, AISetting, Owner, User, Debt, DebtPayment, InvestmentHolding
 from .schemas import AccountCreate, AvailableBalanceUpdate, CashTransactionCreate, ManualTransactionCreate, AISettingsIn, AIQuestion, OwnerLogin, TransactionUpdate
 from .services.dedupe import fingerprint, find_match
 from .services.importer import parse_statement
 from .services.secrets import encrypt
-from .services.ai import ask_model
+from .services.ai import ask_model, ensure_finance_scope
 from .upi_imports import router as upi_imports_router
 from .bank_imports import router as bank_imports_router
 from .finance_features import router as finance_features_router
@@ -256,17 +256,18 @@ def _balance_deltas(items):
             bank_delta+=delta
     return bank_delta,cash_delta
 
-def _current_available_balance(db:Session,user_id:int):
+def _current_available_balance(db:Session,user_id:int,through:datetime|None=None):
     snapshot=db.scalar(select(AvailableBalance).where(AvailableBalance.user_id==user_id))
     if not snapshot:
         return None
-    rows=db.scalars(
-        select(Transaction).where(
-            Transaction.user_id==user_id,
-            Transaction.excluded_from_analytics==False,
-            Transaction.txn_at>=snapshot.as_of,
-        )
-    ).all()
+    stmt=select(Transaction).where(
+        Transaction.user_id==user_id,
+        Transaction.excluded_from_analytics==False,
+        Transaction.txn_at>=snapshot.as_of,
+    )
+    if through is not None:
+        stmt=stmt.where(Transaction.txn_at<=through)
+    rows=db.scalars(stmt).all()
     bank_delta,cash_delta=_balance_deltas(rows)
     bank=Decimal(snapshot.bank_balance)+bank_delta
     cash=Decimal(snapshot.cash_balance)+cash_delta
@@ -444,11 +445,13 @@ def _filtered_stmt(
         stmt=stmt.where(Transaction.user_id.in_(user_ids))
     return stmt
 
+def _is_spending(transaction):
+    return transaction.direction=="debit" and transaction.txn_type not in (
+        "internal_transfer","investment","credit_card_payment"
+    )
+
 def _spending_breakdown(items):
-    spending=[
-        t for t in items
-        if t.direction=="debit" and t.txn_type not in ("internal_transfer","investment","credit_card_payment")
-    ]
+    spending=[t for t in items if _is_spending(t)]
     credit_card=[
         t for t in spending
         if t.txn_type=="credit_card_purchase" or t.payment_method=="credit_card"
@@ -466,6 +469,7 @@ def _spending_breakdown(items):
         "total":sum((t.amount for t in spending),Decimal("0")),
         "liquid":sum((t.amount for t in liquid),Decimal("0")),
         "credit_card":sum((t.amount for t in credit_card),Decimal("0")),
+        "categories":categories,
         "top_category":top_name,
         "top_category_amount":top_amount,
     }
@@ -487,6 +491,81 @@ def _scope_user_ids(
         allow_empty_unshared,
     )
 
+def _overview_items(db, user_ids, from_date, to_date):
+    end=min(to_date or datetime.now(INDIA_TZ).date(),datetime.now(INDIA_TZ).date())
+    items=db.scalars(
+        _filtered_stmt(from_date,end,user_ids)
+        .where(Transaction.excluded_from_analytics==False)
+        .order_by(Transaction.txn_at.desc(),Transaction.id.desc())
+    ).all()
+    confirmed, pending=[], []
+    for item in items:
+        (confirmed if item.verification_status in ("verified","manual") else pending).append(item)
+    return end,confirmed,pending
+
+
+def _overview_totals(items):
+    breakdown=_spending_breakdown(items)
+    return {
+        "income":float(sum((t.amount for t in items if t.direction=="credit" and t.txn_type!="internal_transfer"),Decimal("0"))),
+        "spent":float(breakdown["total"]),
+        "categories":[
+            {"name":name,"amount":float(amount)}
+            for name,amount in sorted(breakdown["categories"].items(),key=lambda pair:(-pair[1],pair[0]))
+        ],
+    }
+
+
+def _ledger_date(value):
+    return value.replace(tzinfo=value.tzinfo or timezone.utc).astimezone(INDIA_TZ).date().isoformat()
+
+
+@app.get("/api/overview")
+def overview(
+    request:Request,
+    from_date:date|None=None,
+    to_date:date|None=None,
+    family_scope:str="self",
+    family_user_id:int|None=None,
+    db:Session=Depends(get_db),
+):
+    user_ids=_scope_user_ids(request,db,family_scope,family_user_id,"transactions",True)
+    end,confirmed,pending=_overview_items(db,user_ids,from_date,to_date)
+    balance=None
+    reconciliation=[]
+    if family_scope=="self" and family_user_id is None:
+        user_id=current_user_id(request)
+        balance=_current_available_balance(db,user_id,datetime.now(timezone.utc))
+        start,stop=_bounds(from_date,end)
+        stmt=select(ReconciliationItem).where(
+            ReconciliationItem.user_id==user_id,ReconciliationItem.status=="needs_review",
+            ReconciliationItem.txn_at<stop,
+        )
+        if start is not None:
+            stmt=stmt.where(ReconciliationItem.txn_at>=start)
+        reconciliation=db.scalars(stmt.order_by(ReconciliationItem.txn_at.desc(),ReconciliationItem.id.desc())).all()
+    reviews=[
+        {"id":t.id,"kind":"transaction","label":t.merchant or t.description_raw or "Transaction",
+         "date":_ledger_date(t.txn_at),"amount":float(t.amount)}
+        for t in pending[:5]
+    ]+[
+        {"id":row.id,"kind":"duplicate" if row.candidate_transaction_id else "statement",
+         "label":row.source_name,"date":_ledger_date(row.txn_at),"amount":float(row.amount)}
+        for row in reconciliation[:5]
+    ]
+    reviews.sort(key=lambda item:item["date"],reverse=True)
+    return {
+        **_overview_totals(confirmed),
+        "from":from_date,
+        "through":end,
+        "balance":None if balance is None else {"available":float(balance["total"]),"snapshot_date":_ledger_date(balance["as_of"]),"bank":float(balance["bank_balance"]),"cash":float(balance["cash_balance"])},
+        "transaction_count":len(confirmed)+len(pending),
+        "pending_transactions":len(pending),
+        "pending_statement_rows":len(reconciliation),
+        "reviews":reviews[:5],
+    }
+
+
 @app.get("/api/transactions")
 def transactions(
     request:Request,
@@ -494,6 +573,7 @@ def transactions(
     status:str|None=None,
     direction:str|None=None,
     account_id:int|None=None,
+    transaction_id:int|None=None,
     from_date:date|None=None,
     to_date:date|None=None,
     family_scope:str="self",
@@ -507,6 +587,8 @@ def transactions(
     page_size=max(10,min(100,page_size))
     stmt=_filtered_stmt(from_date,to_date,user_ids)
 
+    if transaction_id is not None:
+        stmt=stmt.where(Transaction.id==transaction_id)
     if account_id is not None:
         stmt=stmt.where(Transaction.account_id==account_id)
     if status=="review":
@@ -1315,12 +1397,10 @@ async def ai_ask(body:AIQuestion, request:Request, db:Session=Depends(get_db)):
     target_user_id=body.family_user_id
     if target_user_id is not None:
         require_family_ai_insights(db,user_id,target_user_id)
-        data=summary(request,body.from_date,body.to_date,"all",target_user_id,db)
         debt_user_ids=scoped_family_user_ids(
             db,user_id,"all",target_user_id,"debts",True
         )
     else:
-        data=summary(request,body.from_date,body.to_date,"self",None,db)
         debt_user_ids=[user_id]
 
     preferred_provider=body.provider_user_id
@@ -1333,6 +1413,56 @@ async def ai_ask(body:AIQuestion, request:Request, db:Session=Depends(get_db)):
     provider_user_id=resolve_ai_provider_user_id(
         db,user_id,"ai_insights",preferred_provider
     )
+    overview_context=None
+    if body.overview:
+        try:
+            ensure_finance_scope(body.question)
+        except ValueError as exc:
+            raise HTTPException(400,str(exc)) from exc
+        user_ids=_scope_user_ids(request,db,"all" if target_user_id is not None else "self",target_user_id,"transactions",True)
+        end,confirmed,pending=_overview_items(db,user_ids,body.from_date,body.to_date)
+        spending_question=any(word in body.question.lower() for word in ("spend","spent","expense","budget","cash flow","cashflow","saving","surplus"))
+        candidates=[t for t in pending if _is_spending(t)]
+        clarified=body.clarification
+        if clarified is not None:
+            candidate=next((t for t in candidates if t.id==clarified.transaction_id),None)
+            if candidate is None or not spending_question:
+                raise HTTPException(409,"This transaction no longer needs clarification. Ask your question again.")
+            if clarified.choice=="expense":
+                confirmed.append(candidate)
+        elif spending_question and candidates:
+            candidate=max(candidates,key=lambda t:t.amount)
+            return {"clarification":{
+                "transaction_id":candidate.id,"amount":float(candidate.amount),"date":_ledger_date(candidate.txn_at),
+            }}
+        totals=_overview_totals(confirmed)
+        data={"new_income":totals["income"],"spent":totals["spent"],"categories":totals["categories"]}
+        overview_context={
+            "through":end.isoformat(),
+            "pending_transactions_excluded":len(pending)-(1 if clarified and clarified.choice=="expense" else 0),
+            "clarification":clarified.choice if clarified else None,
+        }
+        if body.from_date and body.from_date.day==1 and body.from_date.year==end.year and body.from_date.month==end.month:
+            previous_end=body.from_date-timedelta(days=1)
+            previous_start=previous_end.replace(day=1)
+            days=min(end.day,previous_end.day)
+            comparison_end=previous_start.replace(day=days)
+            _,previous_confirmed,_=_overview_items(db,user_ids,previous_start,comparison_end)
+            _,current_comparable,_=_overview_items(db,user_ids,body.from_date,end.replace(day=days))
+            if clarified and clarified.choice=="expense" and _ledger_date(candidate.txn_at)<=end.replace(day=days).isoformat():
+                current_comparable.append(candidate)
+            overview_context["comparison"]={
+                "current_through":end.replace(day=days).isoformat(),
+                "previous_from":previous_start.isoformat(),
+                "previous_through":comparison_end.isoformat(),
+                "current_spent":_overview_totals(current_comparable)["spent"],
+                "previous_spent":_overview_totals(previous_confirmed)["spent"],
+                "previous_confirmed_entries":len(previous_confirmed),
+            }
+
+    else:
+        data=summary(request,body.from_date,body.to_date,"all" if target_user_id is not None else "self",target_user_id,db)
+
     provider_setting=db.scalar(select(AISetting).where(AISetting.user_id==provider_user_id))
 
     debts=db.scalars(
@@ -1358,11 +1488,7 @@ async def ai_ask(body:AIQuestion, request:Request, db:Session=Depends(get_db)):
         "period_income":period_income,
         "period_spending":period_spending,
         "period_cash_flow":period_cash_flow,
-        "available":max(0.0,period_cash_flow),
         "overspent_by":max(0.0,-period_cash_flow),
-        "opening_balance_reconstructed":float(data["opening_balance"]),
-        "investment_value":float(data["investment_value"]),
-        "estimated_net_worth":float(data["net_worth"]),
         "categories":category_rows,
         "debt":{
             "total_outstanding":float(sum((d.outstanding_balance for d in debts),Decimal("0"))),
@@ -1386,11 +1512,31 @@ async def ai_ask(body:AIQuestion, request:Request, db:Session=Depends(get_db)):
         },
         "data_notes":[
             "period_income contains only credit transactions recorded by Ledger inside the selected period; it may not represent all real-world income if imports are incomplete.",
-            "opening_balance_reconstructed is historical ledger carry-forward and must not be described as current-period income.",
             "category totals describe recorded transactions and are not proof that a scheduled EMI or credit-card minimum due was paid, missed, late or partial.",
-            "available is floored at zero; overspent_by carries any negative period cash-flow amount.",
         ],
     }
+    if overview_context is not None:
+        safe["period"]["to"]=overview_context["through"]
+        safe["overview"]=overview_context
+        balance=_current_available_balance(db,user_id,datetime.now(timezone.utc)) if target_user_id is None else None
+        safe["cash_available"]=float(balance["total"]) if balance else None
+        safe["cash_snapshot_date"]=_ledger_date(balance["as_of"]) if balance else None
+        safe["data_notes"].extend([
+            "cash_available is the current bank and cash snapshot adjusted for subsequent ledger activity. If absent, do not estimate it from period income or spending.",
+            "Overview income and spending use confirmed entries. An expense explicitly clarified by the user is included only in this answer. Unresolved entries remain outside the calculation.",
+            "For a month comparison, use the comparison object with equal elapsed days. If there are no previous confirmed entries, say that there is no recorded comparison baseline.",
+        ])
+    else:
+        safe.update(
+            available=max(0.0,period_cash_flow),
+            opening_balance_reconstructed=float(data["opening_balance"]),
+            investment_value=float(data["investment_value"]),
+            estimated_net_worth=float(data["net_worth"]),
+        )
+        safe["data_notes"].extend([
+            "opening_balance_reconstructed is historical ledger carry-forward and must not be described as current-period income.",
+            "available is floored at zero; overspent_by carries any negative period cash-flow amount.",
+        ])
     try:
         answer=await ask_model(db,provider_user_id,body.question,safe)
     except Exception as e:

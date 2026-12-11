@@ -1,3 +1,4 @@
+import {Link as RouterLink,useSearchParams} from 'react-router-dom'
 import {useEffect,useState} from 'react'
 import {
   Alert,
@@ -46,6 +47,8 @@ const localDateTime=(value:string)=>{
 
 export default function Transactions(){
   const {period}=usePeriod()
+  const [searchParams]=useSearchParams()
+  const transactionId=Number(searchParams.get('id'))||undefined
   const {familyScope,familyUserId,scopeLabel}=useFamily()
   const {resolvedMode}=useUI()
   const {accounts,categories,aiCapabilities}=useAppData()
@@ -57,7 +60,7 @@ export default function Transactions(){
   const [direction,setDirection]=useState('')
   const [status,setStatus]=useState(()=>new URLSearchParams(window.location.hash.split('?')[1]||'').get('status')==='review'?'review':'')
   const [data,setData]=useState<TransactionPage>({items:[],page:1,page_size:25,total:0,pages:1})
-  const [expandedId,setExpandedId]=useState<number|null>(null)
+  const [expandedId,setExpandedId]=useState<number|null>(transactionId??null)
   const [editingId,setEditingId]=useState<number|null>(null)
   const [editForm,setEditForm]=useState<any>({})
   const [page,setPage]=useState(1)
@@ -85,6 +88,7 @@ export default function Transactions(){
     try{
       const result=await api.transactions({
         q,
+        transactionId,
         from:fromDate||undefined,
         to:toDate||undefined,
         familyScope,
@@ -108,7 +112,7 @@ export default function Transactions(){
   useEffect(()=>{
     const timer=setTimeout(load,220)
     return()=>clearTimeout(timer)
-  },[q,fromDate,toDate,accountId,direction,status,page,pageSize,familyScope,familyUserId])
+  },[transactionId,q,fromDate,toDate,accountId,direction,status,page,pageSize,familyScope,familyUserId])
 
   async function categorizePage(){
     const ids=data.items.map(x=>x.id)
@@ -224,6 +228,7 @@ export default function Transactions(){
   const bankAccounts=accounts.filter(a=>a.type==='bank')
 
   return <Stack spacing={{xs:1.4,sm:2}}>
+    {transactionId&&<Button component={RouterLink} to="/transactions">Show all transactions</Button>}
     <Stack direction={{xs:'column',sm:'row'}} justifyContent="space-between" alignItems={{xs:'flex-start',sm:'center'}} spacing={1}>
       <Box>
         <Typography variant="overline" color="text.secondary">{scopeLabel.toUpperCase()}</Typography>
