@@ -69,6 +69,45 @@ function GoalDialog({debts,onClose,onSaved}:{debts:RoadmapData['debts'];onClose:
   </Dialog>
 }
 
+function EditTargetDialog({goal,onClose,onSaved}:{goal:RoadmapGoal;onClose:()=>void;onSaved:()=>void}){
+  const [amount,setAmount]=useState(String(goal.target))
+  const [busy,setBusy]=useState(false)
+  const [error,setError]=useState('')
+
+  async function save(){
+    setBusy(true)
+    setError('')
+    try{
+      await api.updateRoadmapGoalTarget(goal.id,Number(amount))
+      onSaved()
+      onClose()
+    }catch(e){
+      setError(e instanceof Error?e.message:'Could not update the goal amount.')
+    }finally{
+      setBusy(false)
+    }
+  }
+
+  return <Dialog open onClose={busy?undefined:onClose} fullWidth maxWidth="xs">
+    <Box component="form" onSubmit={e=>{e.preventDefault();void save()}}>
+      <DialogTitle>Edit goal amount</DialogTitle>
+      <DialogContent>
+        <Stack spacing={1.4} sx={{pt:.5}}>
+          <Typography fontWeight={750}>{goal.title}</Typography>
+          {error&&<Alert severity="error">{error}</Alert>}
+          <TextField required autoFocus fullWidth label="Target amount (₹)" type="number"
+            inputProps={{min:.01,step:.01}} value={amount} onChange={e=>setAmount(e.target.value)}
+            helperText="Recorded progress and saved monthly check-ins are preserved."/>
+        </Stack>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose} disabled={busy}>Cancel</Button>
+        <Button type="submit" variant="contained" disabled={busy||Number(amount)<=0}>Save amount</Button>
+      </DialogActions>
+    </Box>
+  </Dialog>
+}
+
 function CheckInDialog({step,goals,onClose,onChanged}:{step:RoadmapMonth;goals:RoadmapGoal[];onClose:()=>void;onChanged:()=>void}){
   const [options,setOptions]=useState<RoadmapSavingsOptions|null>(null)
   const [goalId,setGoalId]=useState('')
@@ -152,8 +191,9 @@ function CheckInDialog({step,goals,onClose,onChanged}:{step:RoadmapMonth;goals:R
 export default function RoadmapTracking({data,onChanged}:{data:RoadmapData;onChanged:()=>void}){
   const [adding,setAdding]=useState(false)
   const [activeMonth,setActiveMonth]=useState('')
+  const [editing,setEditing]=useState<RoadmapGoal|null>(null)
   const step=data.tracked_months.find(item=>item.month===activeMonth)
-  return <Stack spacing={2}>
+  return <Stack component="section" aria-label="Goals and check-ins" spacing={2}>
     <Paper variant="outlined" sx={{p:2}}>
       <Stack spacing={1.3}>
         <Stack direction="row" justifyContent="space-between" alignItems="center" gap={1}>
@@ -162,7 +202,10 @@ export default function RoadmapTracking({data,onChanged}:{data:RoadmapData;onCha
         </Stack>
         {!data.goals.length&&<Typography color="text.secondary">Set a target, deadline, and reason to see how it fits your plan.</Typography>}
         {data.goals.map(goal=><Box key={goal.id} sx={{pt:1.4,borderTop:1,borderColor:'divider'}}>
-          <Typography fontWeight={800}>{goal.title}</Typography>
+          <Stack direction="row" alignItems="center" justifyContent="space-between" flexWrap="wrap" gap={.5}>
+            <Typography fontWeight={800} sx={{overflowWrap:'anywhere'}}>{goal.title}</Typography>
+            <Button size="small" onClick={()=>setEditing(goal)} aria-label={`Edit amount for ${goal.title}`}>Edit amount</Button>
+          </Stack>
           <Typography variant="body2" color="text.secondary" sx={{overflowWrap:'anywhere'}}>{goal.reason}</Typography>
           <Typography variant="body2" sx={{mt:.5}}>{money(goal.actual)} of {money(goal.target)} · Due {dateFormat.format(new Date(goal.due_date))} · Priority {goal.priority}</Typography>
           <LinearProgress variant="determinate" value={Math.min(100,goal.actual/goal.target*100)} sx={{my:.7}}/>
@@ -187,6 +230,7 @@ export default function RoadmapTracking({data,onChanged}:{data:RoadmapData;onCha
         </Button>}
       </Stack>)}
     </Paper>}
+    {editing&&<EditTargetDialog goal={editing} onClose={()=>setEditing(null)} onSaved={onChanged}/>}
     {adding&&<GoalDialog debts={data.debts} onClose={()=>setAdding(false)} onSaved={onChanged}/>}
     {step&&<CheckInDialog step={step} goals={data.goals} onClose={()=>setActiveMonth('')} onChanged={onChanged}/>}
   </Stack>

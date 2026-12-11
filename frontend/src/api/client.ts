@@ -89,6 +89,9 @@ export const api={
  addRoadmapGoal:(goal:RoadmapGoalInput)=>req<{saved:boolean}>('/roadmap/goals',{
    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(goal),
  }),
+ updateRoadmapGoalTarget:(id:number,target:number)=>req<{saved:boolean}>(`/roadmap/goals/${id}`,{
+   method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({target}),
+ }),
  roadmapSavings:(month:string)=>req<RoadmapSavingsOptions>(`/roadmap/months/${month}/savings`),
  recordRoadmapSaving:(month:string,goalId:number,amount:number)=>req<{saved:boolean}>(`/roadmap/months/${month}/savings`,{
    method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({goal_id:goalId,amount}),

@@ -26,6 +26,10 @@ class GoalInput(BaseModel):
     debt_id: int | None = None
 
 
+class GoalTargetInput(BaseModel):
+    target: Decimal = Field(gt=0, max_digits=14, decimal_places=2)
+
+
 class SavingsInput(BaseModel):
     goal_id: int
     amount: Decimal = Field(ge=0, max_digits=14, decimal_places=2)
@@ -136,6 +140,16 @@ def create_goal(body: GoalInput, request: Request, db: Session = Depends(get_db)
         raise HTTPException(409, "A goal already tracks payments for this debt.")
     values = body.model_dump(exclude={"debt_id"})
     db.add(RoadmapGoal(user_id=user_id, starts_on=today.replace(day=1), debt_id=debt.id if body.kind == "debt" else None, **values))
+    db.commit()
+    return {"saved": True}
+
+
+@router.patch("/goals/{goal_id}")
+def update_goal_target(goal_id: int, body: GoalTargetInput, request: Request, db: Session = Depends(get_db)):
+    user_id = current_user_id(request)
+    lock_owner(db, user_id)
+    goal = owned_goal(db, user_id, goal_id)
+    goal.target = body.target
     db.commit()
     return {"saved": True}
 

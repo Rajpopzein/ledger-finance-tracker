@@ -33,10 +33,15 @@ function Milestone({step,index,cumulative}:{step:RoadmapStep;index:number;cumula
           {step.targets.map((target,index)=><Typography key={index} variant="body2">
             {money(target.amount)} extra toward {target.lender}{target.cleared?' · projected payoff':''}
           </Typography>)}
-          {step.goals.map(goal=><Typography key={goal.id} variant="body2">
-            {money(goal.amount)} toward {goal.title}
-          </Typography>)}
-          <Typography variant="body2" color="text.secondary">Projected savings so far {money(cumulative)}</Typography>
+          <Stack direction="row" justifyContent="space-between" alignItems="baseline" flexWrap="wrap" gap={.8}>
+            <Typography variant="body2" color="text.secondary">Projected savings so far {money(cumulative)}</Typography>
+            {step.goals.length>0&&<Box component="details" sx={{m:0,fontSize:'.875rem'}}>
+              <Box component="summary" sx={{cursor:'pointer'}}>Goal allocations</Box>
+              {step.goals.map(goal=><Typography key={goal.id} variant="body2">
+                {money(goal.amount)} toward {goal.title}
+              </Typography>)}
+            </Box>}
+          </Stack>
         </>}
       </Stack>
     </Paper>
@@ -108,7 +113,6 @@ function SelectedRoadmap({strategy,savingsPercent}:{strategy:RoadmapStrategy;sav
   },[])
 
   return <Stack spacing={2.3}>
-    <RoadmapTracking data={data} onChanged={refresh}/>
     <Box sx={{display:'grid',gridTemplateColumns:{xs:'1fr',sm:'repeat(3,minmax(0,1fr))'},gap:1.2}}>
       {[
         ['Average monthly income',data.monthly_income],['Average monthly spending',data.monthly_spending],
@@ -131,14 +135,7 @@ function SelectedRoadmap({strategy,savingsPercent}:{strategy:RoadmapStrategy;sav
       </Stack>
     </Alert>}
     {data.steps.length>0&&<Box component="section">
-      <Stack direction={{xs:'column',sm:'row'}} justifyContent="space-between" alignItems={{xs:'flex-start',sm:'center'}} gap={1} sx={{mb:1}}>
-        <Typography variant="h2">Monthly milestones</Typography>
-        {data.steps.some(step=>!('shortfall' in step))&&<Button variant="contained" onClick={savePlan} disabled={saving}>
-          {saving?'Saving…':data.tracked_months.length?'Update future targets':'Save targets for check-in'}
-        </Button>}
-      </Stack>
-      {saveMessage&&<Alert severity="success" sx={{mb:1}}>{saveMessage}</Alert>}
-      {saveError&&<Alert severity="error" sx={{mb:1}}>{saveError}</Alert>}
+      <Typography variant="h2" sx={{mb:.6}}>Monthly milestones</Typography>
       <Typography variant="body2" color="text.secondary" sx={{mb:1.8}}>
         Estimates assume steady income and spending, fixed minimum payments and APR, and no new borrowing, fees, or changes to payment terms.
       </Typography>
@@ -146,6 +143,14 @@ function SelectedRoadmap({strategy,savingsPercent}:{strategy:RoadmapStrategy;sav
         {data.steps.map((step,index)=><Milestone key={step.month} step={step} index={index} cumulative={savingsTotals[index]}/>)}
       </Box>
     </Box>}
+    {data.steps.some(step=>!('shortfall' in step))&&<Stack alignItems="flex-start" spacing={1}>
+      <Button variant="contained" onClick={savePlan} disabled={saving}>
+        {saving?'Saving…':data.tracked_months.length?'Update future targets':'Save targets for check-in'}
+      </Button>
+      {saveMessage&&<Alert severity="success">{saveMessage}</Alert>}
+      {saveError&&<Alert severity="error">{saveError}</Alert>}
+    </Stack>}
+    <RoadmapTracking data={data} onChanged={refresh}/>
     <Paper variant="outlined" sx={{p:2}}>
       <Stack spacing={1.2}>
         <Typography variant="h2">AI guidance</Typography>

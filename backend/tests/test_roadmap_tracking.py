@@ -9,8 +9,8 @@ from sqlalchemy.orm import Session
 from backend.app.db import Base
 from backend.app.models import Debt, DebtPayment, RoadmapMonth, Transaction, User
 from backend.app.roadmap_tracking import (
-    GoalInput, SavingsInput, SavingsLinkInput, check_in, create_goal, link_savings,
-    progress, record_savings, savings_options, tracked_months,
+    GoalInput, GoalTargetInput, SavingsInput, SavingsLinkInput, check_in, create_goal, link_savings,
+    progress, record_savings, savings_options, tracked_months, update_goal_target,
 )
 from backend.app.services.roadmap import allocate_goals
 
@@ -68,6 +68,14 @@ def test_check_in_uses_actual_payments_and_confirmed_savings(monkeypatch):
         check_in(jan,request(1),db)
         _,payments,savings=progress(db,1,date(2025,2,3))
         assert tracked_months(db,1,date(2025,2,3),payments,savings)[0]["status"] == "Complete"
+        with pytest.raises(HTTPException) as exc:
+            update_goal_target(1,GoalTargetInput(target=1500),request(2),db)
+        assert exc.value.status_code == 404
+        update_goal_target(1,GoalTargetInput(target=1500),request(1),db)
+        goals,payments,savings=progress(db,1,date(2025,2,3))
+        assert goals[0]["target"] == 1500
+        assert goals[0]["actual"] == 100
+        assert tracked_months(db,1,date(2025,2,3),payments,savings)[0]["savings_target"] == 100
     engine.dispose()
 
 
