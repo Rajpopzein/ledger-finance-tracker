@@ -1,4 +1,4 @@
-import {useEffect,useState} from 'react'
+import {useEffect,useRef,useState} from 'react'
 import {Link as RouterLink} from 'react-router-dom'
 import {
   Alert,
@@ -43,6 +43,8 @@ export default function BankImport(){
   const [password,setPassword]=useState('')
   const [passwordOpen,setPasswordOpen]=useState(false)
   const [passwordError,setPasswordError]=useState('')
+  const pdfInput=useRef<HTMLInputElement>(null)
+  const statementInput=useRef<HTMLInputElement>(null)
 
   const busy=stage!=='idle'
 
@@ -80,12 +82,32 @@ export default function BankImport(){
   }
 
   async function pick(file:File){
+    setPreview(null)
     setFileName(file.name)
-    setSelectedFile(file)
+    setSelectedFile(null)
     setPassword('')
     setPasswordOpen(false)
     setPasswordError('')
-    await loadPreview(file,'')
+    setError('')
+    setStage('uploading')
+    try{
+      let statement=file
+      if(!/\.(pdf|csv|xlsx|xls)$/i.test(file.name)){
+        // Some mobile document providers omit the extension or PDF media type.
+        const header=await file.slice(0,1024).text()
+        if(!header.includes('%PDF-')){
+          setError('Choose a PDF, CSV, XLSX or XLS bank statement.')
+          return
+        }
+        statement=new File([file],`${file.name}.pdf`,{type:'application/pdf',lastModified:file.lastModified})
+      }
+      setSelectedFile(statement)
+      await loadPreview(statement)
+    }catch{
+      setError('Could not read this statement file. Try selecting it again.')
+    }finally{
+      setStage('idle')
+    }
   }
 
   function changeAccount(value:number){
@@ -159,26 +181,28 @@ export default function BankImport(){
               </Select>
             </FormControl>
 
-            <Button
-              component="label"
-              variant="outlined"
-              startIcon={<CloudUploadRoundedIcon/>}
-              disabled={busy}
-              sx={{minHeight:{xs:92,sm:110},borderStyle:'dashed',display:'flex',flexDirection:'column',gap:.5}}
-            >
-              <Typography fontWeight={750}>{stage==='uploading'?'Uploading & checking…':fileName?'Choose another statement':'Choose statement'}</Typography>
-              <Typography variant="caption" color="text.secondary">{fileName||'PDF, CSV, XLSX or XLS'}</Typography>
-              <input
-                hidden
-                type="file"
-                accept=".pdf,.csv,.xlsx,.xls"
-                onChange={e=>{
-                  const file=e.target.files?.[0]
-                  if(file)pick(file)
-                  e.currentTarget.value=''
-                }}
-              />
-            </Button>
+            <Stack direction={{xs:'column',sm:'row'}} spacing={1}>
+              <Button
+                variant="contained"
+                startIcon={<CloudUploadRoundedIcon/>}
+                disabled={busy}
+                onClick={()=>pdfInput.current?.click()}
+              >Choose PDF statement</Button>
+              <Button variant="outlined" disabled={busy} onClick={()=>statementInput.current?.click()}>Browse files</Button>
+            </Stack>
+            <Typography variant="caption" color="text.secondary">
+              {stage==='uploading'?'Uploading & checking…':fileName||'PDF, CSV, XLSX or XLS. Use Browse files if your PDF is greyed out.'}
+            </Typography>
+            <input ref={pdfInput} hidden type="file" aria-label="Choose PDF statement" accept="application/pdf,.pdf" onChange={e=>{
+              const file=e.currentTarget.files?.[0]
+              if(file)void pick(file)
+              e.currentTarget.value=''
+            }}/>
+            <input ref={statementInput} hidden type="file" aria-label="Browse statement files" onChange={e=>{
+              const file=e.currentTarget.files?.[0]
+              if(file)void pick(file)
+              e.currentTarget.value=''
+            }}/>
           </Stack>:<Alert severity="info" action={<Button component={RouterLink} to="/profile?tab=settings">Settings</Button>}>
             Add a bank account before importing a bank statement.
           </Alert>}
@@ -260,7 +284,7 @@ export default function BankImport(){
     <ExcelPasswordDialog
       open={passwordOpen}
       fileName={fileName}
-      fileType={/\.pdf$/i.test(fileName)?'PDF':'Excel'}
+      fileType={/\.pdf$/i.test(selectedFile?.name||fileName)?'PDF':'Excel'}
       password={password}
       busy={stage==='uploading'}
       error={passwordError}
