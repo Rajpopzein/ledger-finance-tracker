@@ -1,4 +1,4 @@
-import {useEffect,useMemo,useState} from 'react'
+import {useEffect,useRef,useState} from 'react'
 import {
   Alert,
   Box,
@@ -24,6 +24,7 @@ import TrendingUpRoundedIcon from '@mui/icons-material/TrendingUpRounded'
 import TrendingDownRoundedIcon from '@mui/icons-material/TrendingDownRounded'
 import QuickCash from '../components/QuickCash'
 import PlanningCard from '../components/PlanningCard'
+import FinanceBriefing from '../components/FinanceBriefing'
 import MonthEndCloseDialog from '../components/MonthEndCloseDialog'
 import {api} from '../api/client'
 import type {Summary,Tx} from '../types'
@@ -430,7 +431,10 @@ export default function Overview(){
   const [loading,setLoading]=useState(true)
   const [error,setError]=useState('')
 
+  const requestId=useRef(0)
+
   async function load(){
+    const id=++requestId.current
     setLoading(true)
     setError('')
     try{
@@ -445,14 +449,16 @@ export default function Overview(){
           pageSize:5,
         })
       ])
+      if(id!==requestId.current)return
       setS(summary)
       setTx(transactions.items||[])
     }catch(e:any){
+      if(id!==requestId.current)return
       setError(e.message||'Could not load dashboard data.')
       setS(null)
       setTx([])
     }finally{
-      setLoading(false)
+      if(id===requestId.current)setLoading(false)
     }
   }
 
@@ -608,10 +614,12 @@ export default function Overview(){
     <Stack direction={{xs:'column',sm:'row'}} justifyContent="space-between" alignItems={{xs:'flex-start',sm:'flex-end'}} spacing={1}>
       <Box>
         <Typography variant="overline" color="text.secondary">{period.label.toUpperCase()} · {scopeLabel.toUpperCase()}</Typography>
-        <Typography variant="h1">Dashboard</Typography>
+        <Typography variant="h1">Overview</Typography>
       </Box>
       <Chip label={dashboardTemplate==='balanced'?'Balanced':dashboardTemplate==='focus'?'Focus':'Insights'} variant="outlined"/>
     </Stack>
+
+    <FinanceBriefing summary={s} onSetBalance={()=>setBalanceOpen(true)}/>
 
     {s.total===0&&<Alert
       severity="info"
