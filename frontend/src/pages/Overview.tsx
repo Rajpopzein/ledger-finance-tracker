@@ -1,6 +1,7 @@
 import {useEffect,useState} from 'react'
 import type {ReactNode} from 'react'
 import {Accordion,AccordionDetails,AccordionSummary,Alert,Box,Button,LinearProgress,Paper,Skeleton,Stack,Typography} from '@mui/material'
+import AddRoundedIcon from '@mui/icons-material/AddRounded'
 import ExpandMoreRoundedIcon from '@mui/icons-material/ExpandMoreRounded'
 import {Link as RouterLink} from 'react-router-dom'
 import {api} from '../api/client'
@@ -56,7 +57,7 @@ function Attention({data,ownLedger}:{data:OverviewData;ownLedger:boolean}){
 }
 
 function Spending({data}:{data:OverviewData}){
-  return <Paper component="section" variant="outlined" sx={{p:{xs:2,sm:2.5},gridArea:'spending',minWidth:0}}>
+  return <Paper component="section" variant="outlined" sx={{p:{xs:2,sm:2.5},minWidth:0}}>
     <Typography variant="h2" sx={{mb:1.3}}>Spending breakdown</Typography>
     {!data.categories.length&&<Typography color="text.secondary">No confirmed spending in this period.</Typography>}
     <Stack spacing={1.2}>
@@ -76,6 +77,7 @@ function SelectedOverview(){
   const {familyScope,familyUserId}=useFamily()
   const ownLedger=familyScope==='self'&&!familyUserId
   const [data,setData]=useState<OverviewData|null>(null)
+  const [today,setToday]=useState<OverviewData|null>(null)
   const [error,setError]=useState('')
   const [revision,setRevision]=useState(0)
   const [balanceOpen,setBalanceOpen]=useState(false)
@@ -85,6 +87,8 @@ function SelectedOverview(){
   useEffect(()=>{
     let active=true
     setError('')
+    const day=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date())
+    api.overview(day,day,familyScope,familyUserId).then(result=>{if(active)setToday(result)}).catch(()=>{if(active)setToday(null)})
     api.overview(period.from,period.to,familyScope,familyUserId).then(result=>{
       if(active)setData(result)
     }).catch(e=>{
@@ -94,44 +98,41 @@ function SelectedOverview(){
   },[period.from,period.to,familyScope,familyUserId,revision])
 
   return <Stack spacing={{xs:1.6,sm:2.3}}>
+    {ownLedger&&<Paper variant="outlined" sx={{p:{xs:2,sm:2.5}}}>
+      <Stack direction={{xs:'column',sm:'row'}} alignItems={{sm:'center'}} justifyContent="space-between" spacing={1.5}>
+        <Box>
+          <Typography variant="body2" color="text.secondary">Today's spending</Typography>
+          <Typography sx={{fontSize:'2rem',fontWeight:850}}>{today?money.format(today.spent):'—'}</Typography>
+        </Box>
+        <Button variant="contained" size="large" startIcon={<AddRoundedIcon/>} onClick={()=>setCashOpen(true)} sx={{minHeight:52}}>Add expense or income</Button>
+      </Stack>
+    </Paper>}
     {error&&<Alert severity="error" action={<Button onClick={refresh}>Retry</Button>}>{error}</Alert>}
     {!data&&!error&&<Skeleton variant="rounded" height={160}/>}
     {data&&<>
-      <Box sx={{
-        display:'grid',gap:1.3,gridTemplateColumns:{xs:'repeat(2,minmax(0,1fr))',md:ownLedger?'repeat(3,minmax(0,1fr))':'repeat(2,minmax(0,1fr))'},
-        '& > :first-of-type':ownLedger?{gridColumn:{xs:'1 / -1',md:'auto'}}:{},
-      }}>
-        {ownLedger&&<Metric label="Cash available" value={data.balance?money.format(data.balance.available):'—'}
-          detail={data.balance?`Bank and cash · balance set ${formatDate(data.balance.snapshot_date)}`:'Set a bank and cash balance to get started.'}
-          action={<>
-            {data.opening_balance!=null&&<Typography variant="body2" sx={{mt:.65}}>
-              Opening balance {money.format(data.opening_balance)}
-            </Typography>}
-            <Stack direction="row" flexWrap="wrap" gap={.2} sx={{mt:.3}}>
-              <Button size="small" onClick={()=>setBalanceOpen(true)}>{data.balance?'Update balance':'Set balance'}</Button>
-              <Button size="small" onClick={()=>setCashOpen(true)}>Add transaction</Button>
-            </Stack>
-          </>}/>}
-        <Metric label={period.key==='current'?'Spent this month':'Spent in period'} value={money.format(data.spent)}
-          detail={data.from?`${formatDate(data.from)} – ${formatDate(data.through)}`:`Through ${formatDate(data.through)}`}/>
-        <Metric label="Needs review" value={String(data.pending_transactions+data.pending_statement_rows)}
-          detail={data.pending_transactions||data.pending_statement_rows?'Unresolved items are outside spending totals':'No unresolved items in this period'}/>
+      <Box sx={{display:'grid',gap:1.3,gridTemplateColumns:{xs:'repeat(2,minmax(0,1fr))',md:'repeat(3,minmax(0,1fr))'}}}>
+        <Metric label={period.key==='current'?'Income this month':'Income in period'} value={money.format(data.income)} detail="Confirmed income"/>
+        <Metric label={period.key==='current'?'Spent this month':'Spent in period'} value={money.format(data.spent)} detail="Confirmed spending"/>
+        <Metric label="Income minus spending" value={money.format(data.income-data.spent)} detail="Net for selected period"/>
+        {ownLedger&&<Metric label="Cash available now" value={data.balance?money.format(data.balance.available):'—'}
+          detail={data.balance?'Actual recorded bank and cash balance':'Set your bank and cash balance'}
+          action={<Button size="small" onClick={()=>setBalanceOpen(true)}>{data.balance?'Update balance':'Set balance'}</Button>}/>}
       </Box>
-      <Box sx={{
-        display:'grid',gap:1.5,alignItems:'start',
-        gridTemplateColumns:{xs:'minmax(0,1fr)',lg:'minmax(0,1.12fr) minmax(0,1fr)'},
-        gridTemplateAreas:{xs:'"attention" "ask" "spending"',lg:'"attention ask" "spending ask"'},
-        gridTemplateRows:{lg:'auto 1fr'},
-      }}>
-        <Attention data={data} ownLedger={ownLedger}/>
-        <Box sx={{gridArea:'ask',minWidth:0}}><AskLedger/></Box>
-        <Spending data={data}/>
-      </Box>
+      <Spending data={data}/>
+      <Button component={RouterLink} to="/transactions" variant="outlined" sx={{minHeight:44}}>View or edit transactions</Button>
+      {!!(data.pending_transactions+data.pending_statement_rows)&&<Accordion variant="outlined">
+        <AccordionSummary expandIcon={<ExpandMoreRoundedIcon/>}><Typography>{data.pending_transactions+data.pending_statement_rows} items need review</Typography></AccordionSummary>
+        <AccordionDetails><Attention data={data} ownLedger={ownLedger}/></AccordionDetails>
+      </Accordion>}
+      <Accordion slotProps={{transition:{unmountOnExit:true}}} variant="outlined">
+        <AccordionSummary expandIcon={<ExpandMoreRoundedIcon/>}><Typography>Ask Ledger (AI)</Typography></AccordionSummary>
+        <AccordionDetails><AskLedger/></AccordionDetails>
+      </Accordion>
       {ownLedger&&<BalanceDialog open={balanceOpen} onClose={()=>setBalanceOpen(false)} onSaved={refresh}
         summary={{bank_balance:data.balance?.bank,cash_balance:data.balance?.cash}}/>}
     </>}
     <QuickCash open={cashOpen} onClose={()=>setCashOpen(false)} onSaved={refresh}/>
-    <Button component={RouterLink} to="/roadmap" variant="outlined" sx={{alignSelf:'flex-start'}}>Open debt &amp; savings roadmap</Button>
+    <Button component={RouterLink} to="/roadmap" variant="outlined">Debt &amp; savings goals</Button>
     <Accordion slotProps={{transition:{unmountOnExit:true}}} variant="outlined">
       <AccordionSummary expandIcon={<ExpandMoreRoundedIcon/>}><Typography fontWeight={750}>Detailed dashboard</Typography></AccordionSummary>
       <AccordionDetails><OverviewDetails onChanged={refresh}/></AccordionDetails>

@@ -6,6 +6,8 @@ import {
   BottomNavigation,
   BottomNavigationAction,
   Divider,
+  Collapse,
+  Button,
   Drawer,
   FormControl,
   IconButton,
@@ -49,7 +51,7 @@ const nav=[
 const mobileNav=[
   {to:'/',label:'Overview',icon:<DashboardRoundedIcon/>},
   {to:'/transactions',label:'Transactions',icon:<ReceiptLongRoundedIcon/>},
-  {to:'/import',label:'Review',icon:<UploadFileRoundedIcon/>},
+  {to:'/roadmap',label:'Goals',icon:<RouteRoundedIcon/>},
   {to:'/profile',label:'Profile',icon:<PersonRoundedIcon/>},
 ]
 
@@ -59,6 +61,7 @@ function Shell(){
   const {resolvedMode}=useUI()
   const {auth}=useAppData()
   const [mobileOpen,setMobileOpen]=useState(false)
+  const [advancedOpen,setAdvancedOpen]=useState(false)
   const theme=useTheme()
   const desktop=useMediaQuery(theme.breakpoints.up('md'))
   const location=useLocation()
@@ -78,6 +81,7 @@ function Shell(){
     height:'100%',
     display:'flex',
     flexDirection:'column',
+    overflowY:'auto',
     px:'calc(14px + var(--safe-area-left))',
     pr:'calc(14px + var(--safe-area-right))',
     pt:'calc(14px + var(--safe-area-top))',
@@ -95,7 +99,7 @@ function Shell(){
     </Box>
 
     <Stack spacing={0.5}>
-      {nav.map(item=><Box
+      {nav.filter(item=>['/','/transactions','/roadmap'].includes(item.to)).map(item=><Box
         key={item.to}
         component={NavLink}
         to={item.to}
@@ -119,7 +123,16 @@ function Shell(){
         {item.icon}<span>{item.label}</span>
       </Box>)}
     </Stack>
-
+    <Button onClick={()=>setAdvancedOpen(value=>!value)} aria-expanded={advancedOpen} sx={{justifyContent:'flex-start',mt:1}}> {advancedOpen?'Hide more tools':'More tools'} </Button>
+    <Collapse in={advancedOpen}>
+      <Stack spacing={.5}>
+        {nav.filter(item=>!['/','/transactions','/roadmap'].includes(item.to)).map(item=>
+          <Button key={item.to} component={NavLink} to={item.to} startIcon={item.icon} onClick={()=>setMobileOpen(false)}
+            sx={{justifyContent:'flex-start',color:location.pathname===item.to?'primary.main':'text.secondary',textTransform:'none',minHeight:44}}>
+            {item.label}
+          </Button>)}
+      </Stack>
+    </Collapse>
     <Box sx={{flex:1}}/>
     <Divider sx={{my:1.75}}/>
 
@@ -221,7 +234,7 @@ function Shell(){
           alignItems={{md:'center'}}
           justifyContent="space-between"
         >
-          {isOverview&&<Typography variant="h1" sx={{fontSize:{xs:'1.65rem',sm:'2rem'}}}>Finance overview</Typography>}
+          {isOverview&&<Typography variant="h1" sx={{fontSize:{xs:'1.65rem',sm:'2rem'}}}>Daily ledger</Typography>}
           <Box sx={{
             display:'grid',
             gridTemplateColumns:{xs:'repeat(2,minmax(0,1fr))',sm:'160px 210px'},

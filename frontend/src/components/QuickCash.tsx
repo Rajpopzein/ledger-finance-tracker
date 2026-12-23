@@ -1,7 +1,8 @@
-import {useEffect,useState} from 'react'
+import {useEffect,useRef,useState} from 'react'
 import {
   Alert,
   Button,
+  Collapse,
   Dialog,
   DialogActions,
   DialogContent,
@@ -35,7 +36,7 @@ const initialForm=()=>({
   account_id:'',
   to_account_id:'',
   credit_card_id:'',
-  category:'Food & Dining',
+  category:'Other',
   txn_at:localDateTimeValue(),
   merchant:'',
   note:'',
@@ -51,16 +52,24 @@ export default function QuickCash({
   onSaved:()=>void|Promise<void>
 }){
   const {accounts,categories}=useAppData()
-  const cats=categories.length?categories:defaults.map(name=>({name}))
+  const cats=Array.from(new Map([...defaults.map(name=>({name})),...categories].map(c=>[c.name,c])).values())
   const bankAccounts=accounts.filter((account:any)=>account.type==='bank')
   const [form,setForm]=useState(initialForm)
   const [cards,setCards]=useState<any[]>([])
   const [saving,setSaving]=useState(false)
   const [error,setError]=useState('')
+  const [detailsOpen,setDetailsOpen]=useState(false)
+  const [notice,setNotice]=useState('')
+  const savingRef=useRef(false)
+  const amountRef=useRef<HTMLInputElement>(null)
+  const amountValid=Number.isFinite(Number(form.amount))&&Number(form.amount)>0
 
   useEffect(()=>{
     if(!open)return
     setError('')
+    setNotice('')
+    setDetailsOpen(false)
+    setForm(current=>({...current,txn_at:localDateTimeValue()}))
     api.debts('self')
       .then(result=>{
         const activeCards=(result?.items||[]).filter((debt:any)=>debt.debt_type==='credit_card'&&debt.status==='active')
@@ -74,6 +83,8 @@ export default function QuickCash({
       })
       .catch(()=>setCards([]))
   },[open])
+
+  useEffect(()=>{if(open&&!saving&&notice)amountRef.current?.focus()},[open,saving,notice])
 
   function setEntryType(entry_type:EntryType){
     setForm(current=>{
@@ -104,8 +115,8 @@ export default function QuickCash({
         to_account_id:'',
         payment_method:direction==='credit'&&current.payment_method==='credit_card'?'cash':current.payment_method,
         category:entry_type==='income'
-          ? (current.category==='Food & Dining'||current.category==='Internal Transfer'?'Payroll':current.category)
-          : (current.category==='Payroll'||current.category==='Internal Transfer'?'Food & Dining':current.category),
+          ? (current.category==='Food & Dining'||current.category==='Other'||current.category==='Internal Transfer'?'Payroll':current.category)
+          : (current.category==='Payroll'||current.category==='Internal Transfer'?'Other':current.category),
       }
     })
   }
@@ -123,19 +134,21 @@ export default function QuickCash({
     }))
   }
 
-  async function save(){
+  async function save(addAnother=false){
     const isTransfer=form.entry_type==='transfer'
     if(
-      saving||
-      !form.amount||
+      savingRef.current||
+      !amountValid||
       (!isTransfer&&!form.category)||
       (!isTransfer&&form.payment_method==='upi'&&!form.account_id)||
       (!isTransfer&&form.payment_method==='credit_card'&&!form.credit_card_id)||
       (isTransfer&&(!form.account_id||!form.to_account_id||form.account_id===form.to_account_id))
     )return
 
+    savingRef.current=true
     setSaving(true)
     setError('')
+    setNotice('')
     try{
       if(isTransfer){
         await api.internalTransfer({
@@ -158,12 +171,19 @@ export default function QuickCash({
           note:form.note.trim()||null,
         })
       }
-      await onSaved()
-      setForm(initialForm())
-      onClose()
+      // A successful write is not retried if refreshing the view fails.
+      if(addAnother){
+        setForm(current=>({...current,amount:'',merchant:'',note:''}))
+        setNotice('Saved. Enter the next transaction.')
+      }else{
+        setForm(initialForm())
+        onClose()
+      }
+      try{await onSaved()}catch{if(addAnother)setNotice('Saved. Refresh the list if totals are out of date.')}
     }catch(e:any){
       setError(e.message||'Could not save this transaction.')
     }finally{
+      savingRef.current=false
       setSaving(false)
     }
   }
@@ -184,6 +204,18 @@ export default function QuickCash({
     <DialogTitle>Add transaction</DialogTitle>
     <DialogContent>
       <Stack spacing={1.6} sx={{pt:.5}}>
+        <TextField
+          label="Amount (₹)"
+          autoFocus
+          inputRef={amountRef}
+          sx={{'& input':{fontSize:'1.6rem',fontWeight:750}}}
+          type="number"
+          inputProps={{inputMode:'decimal',min:.01,step:.01}}
+          value={form.amount}
+          disabled={saving}
+          onChange={e=>setForm({...form,amount:e.target.value})}
+        />
+
         <ToggleButtonGroup
           exclusive
           fullWidth
@@ -207,9 +239,10 @@ export default function QuickCash({
           </Alert>}
 
           <FormControl size="small" disabled={saving||transferUnavailable}>
-            <InputLabel>From account</InputLabel>
+            <InputLabel id="quick-from-label">From account</InputLabel>
             <Select
               label="From account"
+              labelId="quick-from-label"
               value={form.account_id}
               onChange={e=>{
                 const from=String(e.target.value)
@@ -226,9 +259,10 @@ export default function QuickCash({
           </FormControl>
 
           <FormControl size="small" disabled={saving||transferUnavailable}>
-            <InputLabel>To account</InputLabel>
+            <InputLabel id="quick-to-label">To account</InputLabel>
             <Select
               label="To account"
+              labelId="quick-to-label"
               value={form.to_account_id}
               onChange={e=>setForm({...form,to_account_id:String(e.target.value)})}
             >
@@ -259,9 +293,10 @@ export default function QuickCash({
           </Stack>
 
           {form.payment_method==='upi'&&<FormControl size="small" disabled={saving||!bankAccounts.length}>
-            <InputLabel>Bank account</InputLabel>
+            <InputLabel id="quick-bank-label">Bank account</InputLabel>
             <Select
               label="Bank account"
+              labelId="quick-bank-label"
               value={form.account_id}
               onChange={e=>setForm({...form,account_id:String(e.target.value)})}
             >
@@ -272,9 +307,10 @@ export default function QuickCash({
           </FormControl>}
 
           {form.payment_method==='credit_card'&&<FormControl size="small" disabled={saving||!cards.length}>
-            <InputLabel>Credit card</InputLabel>
+            <InputLabel id="quick-card-label">Credit card</InputLabel>
             <Select
               label="Credit card"
+              labelId="quick-card-label"
               value={form.credit_card_id}
               onChange={e=>setForm({...form,credit_card_id:String(e.target.value)})}
             >
@@ -296,19 +332,11 @@ export default function QuickCash({
           </Alert>}
         </>}
 
-        <TextField
-          label="Amount"
-          type="number"
-          inputProps={{inputMode:'decimal',min:0,step:.01}}
-          value={form.amount}
-          disabled={saving}
-          onChange={e=>setForm({...form,amount:e.target.value})}
-        />
-
         {!isTransfer&&<FormControl size="small">
-          <InputLabel>Category</InputLabel>
+          <InputLabel id="quick-category-label">Category</InputLabel>
           <Select
             label="Category"
+              labelId="quick-category-label"
             value={form.category}
             disabled={saving}
             onChange={e=>setForm({...form,category:String(e.target.value)})}
@@ -317,6 +345,11 @@ export default function QuickCash({
           </Select>
         </FormControl>}
 
+        <Button onClick={()=>setDetailsOpen(value=>!value)} aria-expanded={detailsOpen} size="small">
+          {detailsOpen?'Hide optional details':'Date, merchant or note (optional)'}
+        </Button>
+        <Collapse in={detailsOpen}>
+        <Stack spacing={1.5} sx={{pt:1}}>
         {!isTransfer&&<TextField
           label="Merchant / paid to"
           value={form.merchant}
@@ -340,17 +373,21 @@ export default function QuickCash({
           onChange={e=>setForm({...form,note:e.target.value})}
         />
 
+        </Stack>
+        </Collapse>
+        {notice&&<Alert severity="success">{notice}</Alert>}
         {error&&<Alert severity="error">{error}</Alert>}
         {saving&&<Alert severity="info">Saving once — duplicate taps are blocked.</Alert>}
       </Stack>
     </DialogContent>
-    <DialogActions sx={{p:2}}>
-      <Button onClick={onClose} disabled={saving}>Cancel</Button>
+    <DialogActions sx={{p:2,flexWrap:'wrap',gap:.5}}>
+      <Button onClick={onClose} disabled={saving}>{notice?'Done':'Cancel'}</Button>
+      {!isTransfer&&<Button variant="outlined" onClick={()=>save(true)} disabled={!amountValid||saving||!form.category||(form.payment_method==='upi'&&!form.account_id)||(form.payment_method==='credit_card'&&!form.credit_card_id)}>Save &amp; add next</Button>}
       <Button
         variant="contained"
-        onClick={save}
+        onClick={()=>save()}
         disabled={
-          !form.amount||
+          !amountValid||
           saving||
           transferUnavailable||
           invalidTransfer||
